@@ -59,8 +59,9 @@ jobs:
       - name: Apply TKKN6 integration patch (embedded in this workflow)
         shell: bash
         run: |
-          set -euxo pipefail
-          base64 -d > "$RUNNER_TEMP/tkkn6-ppsspp.patch" <<'PATCH_B64'
+          set -eu
+          # Decode quietly (no -x: the base64 block would flood the log).
+          tr -d ' \r' <<'PATCH_B64' | base64 -d > "$RUNNER_TEMP/tkkn6-ppsspp.patch"
           ZGlmZiAtLWdpdCBhL2FuZHJvaWQvQW5kcm9pZE1hbmlmZXN0LnhtbCBiL2FuZHJvaWQvQW5kcm9p
           ZE1hbmlmZXN0LnhtbAppbmRleCAwNmMzOGJkLi4xNTYxMGM1IDEwMDY0NAotLS0gYS9hbmRyb2lk
           L0FuZHJvaWRNYW5pZmVzdC54bWwKKysrIGIvYW5kcm9pZC9BbmRyb2lkTWFuaWZlc3QueG1sCkBA
@@ -282,13 +283,26 @@ jobs:
           LnJlbW92ZShQUkVGX05BTUUpLmFwcGx5KCk7CisJCQl9CisJCX0KKwl9CisKKwlwcml2YXRlIGJv
           b2xlYW4gaGFzUGVyc2lzdGVkUmVhZEdyYW50KFVyaSB1KSB7CisJCWZvciAoYW5kcm9pZC5jb250
           ZW50LlVyaVBlcm1pc3Npb24gcGVybSA6IGFjdGl2aXR5LmdldENvbnRlbnRSZXNvbHZlcigpLmdl
+          dFBlcnNpc3RlZFVyaVBlcm1pc3Npb25zKCkpIHsKKwkJCWlmIChwZXJtLmdldFVyaSgpLmVxdWFs
+          cyh1KSAmJiBwZXJtLmlzUmVhZFBlcm1pc3Npb24oKSkgcmV0dXJuIHRydWU7CisJCX0KKwkJcmV0
+          dXJuIGZhbHNlOworCX0KKworCUBKYXZhc2NyaXB0SW50ZXJmYWNlCisJcHVibGljIHZvaWQgcGlj
+          a0lzbygpIHsKKwkJYWN0aXZpdHkucnVuT25VaVRocmVhZCgoKSAtPiB7CisJCQl0cnkgeworCQkJ
+          CUludGVudCBpbnRlbnQgPSBuZXcgSW50ZW50KEludGVudC5BQ1RJT05fT1BFTl9ET0NVTUVOVCk7
+          CisJCQkJaW50ZW50LmFkZENhdGVnb3J5KEludGVudC5DQVRFR09SWV9PUEVOQUJMRSk7CisJCQkJ
+          Ly8gTm8gTUlNRSBmaWx0ZXI6IHByb3ZpZGVycyByZXBvcnQgSVNPL0NTTyBmaWxlcyB3aXRoIG1h
+          bnkgZGlmZmVyZW50IHR5cGVzLgorCQkJCS8vIFRoZSBleHRlbnNpb24gaXMgdmFsaWRhdGVkIGFm
+          dGVyIHNlbGVjdGlvbiBpbnN0ZWFkLgorCQkJCWludGVudC5zZXRUeXBlKCIqLyoiKTsKKwkJCQlp
+          bnRlbnQuYWRkRmxhZ3MoSW50ZW50LkZMQUdfR1JBTlRfUkVBRF9VUklfUEVSTUlTU0lPTiB8IElu
+          dGVudC5GTEFHX0dSQU5UX1BFUlNJU1RBQkxFX1VSSV9QRVJNSVNTSU9OKTsKKwkJCQlhY3Rpdml0
+          eS5zdGFydEFjdGl2aXR5Rm9yUmVzdWx0KGludGVudCwgUkVRVUVTVF9QSUNLX0lTTyk7CisJCQl9
+          IGNhdGNoIChFeGNlcHRpb24gZSkgeworCQkJCUxvZy5lKFRBRywgInBpY2tJc28gZmFpbGVkIiwg
+          ZSk7CisJCQkJcmVwb3J0RXJyb3IoIkNvdWxkIG5vdCBvcGVuIHRoZSBBbmRyb2lkIGZpbGUgcGlj
+          a2VyLiIpOworCQkJfQorCQl9KTsKKwl9CisKKwlASmF2YXNjcmlwdEludGVyZmFjZQorCXB1Ymxp
+          YyB2b2lkIGxhdW5jaEVtYmVkZGVkUHBzc3BwKCkgeworCQlhY3Rpdml0eS5ydW5PblVpVGhyZWFk
           KCgpIC0+IHsKKwkJCWlmIChzZWxlY3RlZFVyaSA9PSBudWxsKSB7CisJCQkJcmVwb3J0RXJyb3Io
           IlNlbGVjdCBhIFRla2tlbiA2IElTTy9DU08gZmlyc3QuIik7CisJCQkJcmV0dXJuOworCQkJfQor
           CQkJdHJ5IHsKKwkJCQkvLyBTYW1lLUFQSyBsYXVuY2g6IGV4cGxpY2l0IGNvbXBvbmVudCBpbnNp
           ZGUgdGhpcyBhcHBsaWNhdGlvbi4KKwkJCQlJbnRlbnQgaW50ZW50ID0gbmV3IEludGVudChJbnRl
-          bnQuQUNUSU9OX1ZJRVcpOworCQkJCWludGVudC5zZXRDbGFzcyhhY3Rpdml0eSwgUHBzc3BwQWN0
-          aXZpdHkuY2xhc3MpOworCQkJCWludGVudC5zZXREYXRhKHNlbGVjdGVkVXJpKTsKKwkJCQlpbnRl
-          bnQuYWRkRmxhZ3MoSW50ZW50LkZMQUdfR1JBTlRfUkVBRF9VUklfUEVSTUlTU0lPTik7CisJCQkJ
           YWN0aXZpdHkuc3RhcnRBY3Rpdml0eShpbnRlbnQpOworCQkJfSBjYXRjaCAoRXhjZXB0aW9uIGUp
           IHsKKwkJCQlMb2cuZShUQUcsICJsYXVuY2hFbWJlZGRlZFBwc3NwcCBmYWlsZWQiLCBlKTsKKwkJ
           CQlyZXBvcnRFcnJvcigiQ291bGQgbm90IHN0YXJ0IHRoZSBidWlsdC1pbiBlbXVsYXRvcjogIiAr
@@ -345,7 +359,24 @@ jobs:
           dGVtIG5hbWU9ImFuZHJvaWQ6bmF2aWdhdGlvbkJhckNvbG9yIj4jRkYwQjBCMTA8L2l0ZW0+CisJ
           PC9zdHlsZT4KKzwvcmVzb3VyY2VzPgo=
           PATCH_B64
-          git -C ppsspp apply --verbose "$RUNNER_TEMP/tkkn6-ppsspp.patch"
+          GOT=$(sha256sum "$RUNNER_TEMP/tkkn6-ppsspp.patch" | cut -d' ' -f1)
+          echo "patch bytes: $(wc -c < "$RUNNER_TEMP/tkkn6-ppsspp.patch")  sha256: $GOT"
+          if [ "$GOT" != "2ef5400c0f8aa5f03ce3e0b14a0a740548b0d3d6634d6f4d9f84c3757edcfa15" ]; then
+            echo "::error::The embedded patch was altered (checksum mismatch). The workflow file was probably edited or pasted incorrectly. Re-upload the original ppsspp-cloud-build.yml."
+            exit 1
+          fi
+          cd ppsspp
+          echo "PPSSPP checkout: $(git rev-parse HEAD)"
+          if git apply --check --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.patch" 2> "$RUNNER_TEMP/apply.err"; then
+            git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.patch"
+            echo "TKKN6 patch applied."
+            git status --short
+          else
+            echo "::error::The TKKN6 patch does not apply to this PPSSPP checkout. Details below."
+            cat "$RUNNER_TEMP/apply.err"
+            git status --short | head -20
+            exit 1
+          fi
 
       - name: Package TKKN6 web dashboard into the app assets
         shell: bash
