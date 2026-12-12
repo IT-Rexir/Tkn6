@@ -1,5 +1,5 @@
 
-name: TKKN6 Android Build
+name: TKKN6 Android Cloud Build
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout TKKN6
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -26,76 +26,112 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            cmake;3.22.1
 
-      - name: Install dependencies
+      - name: Verify Android SDK
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
-          sdkmanager "cmake;3.22.1"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          adb version
+          ls "$ANDROID_HOME/platforms"
 
-      - name: Extract TKKN6 ZIP
+      - name: Locate TKKN6 ZIP
+        id: locate
         run: |
           set -e
-          ZIP=$(find . -maxdepth 2 -name "TKKN6_Cloud_Build_Stage1.zip" | head -n 1)
+
+          ZIP=$(find . -maxdepth 3 -type f \
+            -iname "TKKN6_Cloud_Build_Stage1.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "TKKN6 ZIP not found!"
+            echo "ERROR: TKKN6 ZIP not found"
             exit 1
           fi
 
-          mkdir -p extracted
-          unzip -q "$ZIP" -d extracted
+          echo "ZIP=$ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
-          echo "ZIP extracted successfully"
-
-      - name: Scan Android project
-        run: |
-          echo "===== PROJECT FILES ====="
-          find extracted -maxdepth 5 -type f | head -300
-
-          echo "===== GRADLE FILES ====="
-          find extracted -name "gradlew" -o -name "settings.gradle*" -o -name "build.gradle*"
-
-          echo "===== PPSSPP REFERENCES ====="
-          grep -Ril "ppsspp\|org.ppsspp" extracted \
-            --exclude="*.zip" 2>/dev/null | head -100 || true
-
-      - name: Find Android project
-        id: project
-        run: |
-          GRADLE=$(find extracted -name gradlew -type f | head -n 1)
-
-          if [ -z "$GRADLE" ]; then
-            echo "No Android Gradle project found."
-            echo "Check extracted source files."
-            exit 1
-          fi
-
-          echo "gradle=$GRADLE" >> "$GITHUB_OUTPUT"
-
-      - name: Build TKKN6
+      - name: Extract TKKN6 Source
         run: |
           set -e
-          GRADLE="${{ steps.project.outputs.gradle }}"
+          mkdir -p extracted
+          unzip -o "${{ steps.locate.outputs.zip }}" -d extracted
+
+          echo "ZIP extraction complete"
+          find extracted -maxdepth 5 -type f | head -300
+
+      - name: Scan Project
+        run: |
+          echo "===== GRADLE FILES ====="
+          find extracted -type f \( \
+            -name "gradlew" -o \
+            -name "settings.gradle" -o \
+            -name "settings.gradle.kts" -o \
+            -name "build.gradle" -o \
+            -name "build.gradle.kts" \
+          \)
+
+          echo "===== ANDROID MANIFESTS ====="
+          find extracted -name AndroidManifest.xml
+
+          echo "===== PPSSPP REFERENCES ====="
+          grep -Ril "ppsspp" extracted \
+            --exclude="*.zip" 2>/dev/null | head -100 || true
+
+      - name: Locate Android Gradle Project
+        id: project
+        run: |
+          set -e
+
+          GRADLE=$(find extracted -type f \
+            -name gradlew | head -n 1)
+
+          if [ -z "$GRADLE" ]; then
+            echo "No Gradle wrapper found in ZIP."
+            exit 1
+          fi
+
           PROJECT_DIR=$(dirname "$GRADLE")
 
-          cd "$PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Build TKKN6 Debug APK
+        run: |
+          set -e
+
+          cd "${{ steps.project.outputs.project_dir }}"
+
           chmod +x gradlew
 
-          ./gradlew --no-daemon tasks --all
+          ./gradlew --no-daemon tasks
           ./gradlew --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Upload TKKN6 APK
         uses: actions/upload-artifact@v4
         with:
           name: TKKN6-Android-APK
-          path: extracted/**/*.apk
-          if-no-files-found: warn
+          path: |
+            extracted/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
           retention-days: 7
 
-      - name: Upload extracted source
+      - name: Upload Build Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TKKN6-Build-Logs
+          path: |
+            extracted/**/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Extracted Source
         if: always()
         uses: actions/upload-artifact@v4
         with:
