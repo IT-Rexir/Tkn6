@@ -30,15 +30,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK & NDK
+      - name: Set up Android SDK, NDK & CMake
         uses: android-actions/setup-android@v3
         with:
-          ndk: "26.3.11579264"
-          cmake: "3.22.1"
+          accept-android-sdk-licenses: true
           packages: |
             platform-tools
             platforms;android-34
             build-tools;34.0.0
+            ndk;26.3.11579264
+            cmake;3.22.1
 
       - name: Install build dependencies
         run: |
@@ -52,10 +53,11 @@ jobs:
             ANDROID_DIR="ppsspp/android"
           fi
 
+          NDK_PATH="$ANDROID_SDK_ROOT/ndk/26.3.11579264"
           echo "Using Android project directory: $ANDROID_DIR"
           cat <<EOF > "$ANDROID_DIR/local.properties"
           sdk.dir=$ANDROID_SDK_ROOT
-          ndk.dir=$ANDROID_NDK_ROOT
+          ndk.dir=$NDK_PATH
           EOF
 
       - name: Build PPSSPP APK
