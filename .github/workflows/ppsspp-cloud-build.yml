@@ -255,6 +255,23 @@ jobs:
           done
           ls -R "$DEST" | head -40
 
+      - name: Relax PPSSPP Gradle JDK auto-download (use the runner's JDK 21)
+        shell: python3 {0}
+        run: |
+          import os, re
+          # The foojay plugin only auto-downloads JDKs; it cannot be resolved here and is not needed.
+          p = "ppsspp/settings.gradle.kts"
+          s = open(p).read()
+          s2 = re.sub(r'plugins\s*\{[^}]*foojay-resolver-convention[^}]*\}\s*', '', s)
+          print("settings.gradle.kts changed:", s != s2)
+          open(p, "w").write(s2)
+          # Build with the Temurin JDK 21 installed by setup-java instead of requiring JetBrains JDK 21.
+          d = "ppsspp/gradle/gradle-daemon-jvm.properties"
+          if os.path.exists(d):
+              os.remove(d)
+              print("removed", d)
+          print(open(p).read())
+
       - name: Optional release signing key (from repository secrets)
         shell: bash
         env:
