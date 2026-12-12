@@ -220,13 +220,28 @@ jobs:
           set -euo pipefail
           echo "=== Files in repo (top levels) ==="
           (cd tkkn6 && find . -maxdepth 3 -not -path './.git*' | sort | head -80)
-          # Find the folder that holds dashboard.html, wherever it was uploaded.
+          # 1) Look for the web files directly in the repo.
           FOUND=$(cd tkkn6 && find . -name dashboard.html -not -path './.git/*' | head -1)
-          if [ -z "$FOUND" ]; then
-            echo "::error::dashboard.html was not found anywhere in the repository. Upload the TKKN6 web files (index.html, login.html, register.html, reset-password.html, dashboard.html, css/, js/, assets/) to the repo."
+          WEB=""
+          if [ -n "$FOUND" ]; then
+            WEB="$GITHUB_WORKSPACE/tkkn6/$(dirname "$FOUND")"
+          else
+            # 2) Not found: the ZIP itself may have been uploaded. Unzip it automatically.
+            N=0
+            while IFS= read -r Z; do
+              N=$((N+1))
+              OUT="$RUNNER_TEMP/zip$N"
+              mkdir -p "$OUT"
+              echo "Unzipping $Z"
+              unzip -oq "$Z" -d "$OUT" || continue
+              F=$(find "$OUT" -name dashboard.html | head -1)
+              if [ -n "$F" ]; then WEB="$(dirname "$F")"; break; fi
+            done < <(cd tkkn6 && find . -iname '*.zip' -not -path './.git/*' | sed "s|^\./|$GITHUB_WORKSPACE/tkkn6/|")
+          fi
+          if [ -z "$WEB" ]; then
+            echo "::error::dashboard.html was not found in the repository or inside any uploaded ZIP. Upload the TKKN6 web files (index.html, login.html, register.html, reset-password.html, dashboard.html, css/, js/, assets/)."
             exit 1
           fi
-          WEB="$GITHUB_WORKSPACE/tkkn6/$(dirname "$FOUND")"
           echo "Web root: $WEB"
           DEST="$GITHUB_WORKSPACE/ppsspp/android/tkkn6/assets/tkkn6"
           mkdir -p "$DEST"
@@ -294,3 +309,4 @@ jobs:
           name: TKKN6-with-PPSSPP-apk
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
+          
