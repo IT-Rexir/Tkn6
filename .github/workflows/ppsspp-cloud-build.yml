@@ -1,0 +1,154 @@
+
+name: TKKN6 PPSSPP Cloud Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tkkn6-ppsspp-build
+  cancel-in-progress: true
+
+jobs:
+  build-ppsspp:
+    name: Build Official PPSSPP Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout TKKN6
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK environment
+        run: |
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "SDK=$ANDROID_HOME"
+
+          which sdkmanager
+          sdkmanager --version
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install "platform-tools"
+          sdkmanager --install "platforms;android-35"
+          sdkmanager --install "build-tools;35.0.0"
+          sdkmanager --install "ndk;26.3.11579264"
+          sdkmanager --install "cmake;3.22.1"
+
+      - name: Configure Android NDK
+        run: |
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
+
+      - name: Verify SDK installation
+        run: |
+          sdkmanager --list_installed
+
+          test -d "$ANDROID_HOME/platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/ndk/26.3.11579264"
+          test -d "$ANDROID_HOME/cmake/3.22.1"
+
+          echo "Android SDK installation verified."
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git \
+            ninja-build \
+            unzip \
+            p7zip-full
+
+      - name: Download official PPSSPP source
+        run: |
+          git clone \
+            --depth 1 \
+            --recurse-submodules \
+            https://github.com/hrydgard/ppsspp.git \
+            ppsspp-source
+
+          cd ppsspp-source
+
+          git submodule update --init --recursive
+
+          echo "PPSSPP revision:"
+          git rev-parse HEAD
+
+      - name: Verify PPSSPP Android project
+        run: |
+          if [ ! -f ppsspp-source/android/gradlew ]; then
+            echo "Android Gradle wrapper not found."
+            find ppsspp-source -name gradlew
+            exit 1
+          fi
+
+          chmod +x ppsspp-source/android/gradlew
+
+      - name: Build PPSSPP Android
+        working-directory: ppsspp-source/android
+        env:
+          JAVA_OPTS: -Xmx4g -XX:MaxMetaspaceSize=1g
+        run: |
+          ./gradlew tasks --all --no-daemon
+
+          ./gradlew assembleNormalOptimized \
+            --no-daemon \
+            --stacktrace \
+            --max-workers=2
+
+      - name: Locate generated APK
+        id: apk
+        run: |
+          APK=$(find ppsspp-source/android \
+            -type f \
+            -name "*.apk" \
+            -path "*/build/outputs/apk/*" \
+            | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: No APK generated."
+            find ppsspp-source/android -name "*.apk"
+            exit 1
+          fi
+
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+
+          echo "APK successfully located:"
+          ls -lh "$APK"
+
+      - name: Upload PPSSPP APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TKKN6-PPSSPP-Android
+          path: ${{ steps.apk.outputs.apk_path }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TKKN6-PPSSPP-Build-Logs
+          path: |
+            ppsspp-source/android/build/reports/
+            ppsspp-source/android/build/outputs/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+          
