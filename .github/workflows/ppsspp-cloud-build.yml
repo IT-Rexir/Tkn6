@@ -9,18 +9,16 @@ permissions:
 
 jobs:
   build:
-    name: Build Official PPSSPP Android APK
+    name: Build Official PPSSPP Android
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
-      # 1. Download TKKN6 repository
       - name: Checkout TKKN6
         uses: actions/checkout@v4
         with:
           path: tkkn6-repo
 
-      # 2. Download official PPSSPP source
       - name: Checkout Official PPSSPP
         uses: actions/checkout@v4
         with:
@@ -29,100 +27,62 @@ jobs:
           submodules: recursive
           path: ppsspp
 
-      # 3. Install Java
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 4. Set up Android SDK WITHOUT interactive license prompt
+      # IMPORTANT: Let this action accept SDK licenses.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          accept-android-sdk-licenses: false
-          log-accepted-android-sdk-licenses: false
-          packages: ''
+          accept-android-sdk-licenses: true
 
-      # 5. Accept licenses non-interactively
-      - name: Accept Android SDK licenses
-        shell: bash
+      - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses
-
-      # 6. Detect required NDK version
-      - name: Detect PPSSPP NDK version
-        id: ndk
-        shell: bash
-        run: |
-          set -e
-          NDK_VERSION=$(grep -RhoE 'ndkVersion[[:space:]]*=?[[:space:]]*"[^"]+"' \
-            ppsspp/android \
-            --include='*.gradle' \
-            --include='*.gradle.kts' \
-            | head -1 | sed -E 's/.*"([^"]+)"/\1/' || true)
-
-          if [ -z "$NDK_VERSION" ]; then
-            echo "ERROR: Could not detect NDK version."
-            exit 1
-          fi
-
-          echo "version=$NDK_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Required NDK: $NDK_VERSION"
-
-      # 7. Install Android build tools
-      - name: Install Android packages
-        shell: bash
-        run: |
-          set -e
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "cmake;3.22.1" \
-            "ndk;${{ steps.ndk.outputs.version }}"
+            "ndk;27.2.12479018"
 
-      # 8. Extract TKKN6 web project
       - name: Extract TKKN6 project
-        shell: bash
         run: |
           set -e
           mkdir -p extracted tkkn6
           unzip -q tkkn6-repo/TKKN6_Cloud_Build_Stage1.zip -d extracted
-
-          cp -a \
-            extracted/TKKN6_BuiltIn_PPSSPP_Integration_Starter/. \
-            tkkn6/
-
+          cp -a extracted/TKKN6_BuiltIn_PPSSPP_Integration_Starter/. tkkn6/
           echo "TKKN6 assets extracted."
 
-      # 9. Check PPSSPP Gradle wrapper
       - name: Check Android project
         working-directory: ppsspp/android
-        shell: bash
         run: |
+          set -e
           test -f gradlew
           chmod +x gradlew
           java -version
           ./gradlew --version
 
-      # 10. Build original PPSSPP Android APK
-      - name: Build PPSSPP Release APK
+      - name: List available build tasks
         working-directory: ppsspp/android
-        shell: bash
         run: |
-          set -e
-          ./gradlew --no-daemon assembleRelease
+          ./gradlew tasks --all > build-tasks.txt
+          grep -i "assembleNormalOptimized" build-tasks.txt || true
 
-      # 11. Upload emulator APK
+      - name: Build PPSSPP Android
+        working-directory: ppsspp/android
+        run: |
+          ./gradlew --no-daemon assembleNormalOptimized
+
       - name: Upload PPSSPP APK
         uses: actions/upload-artifact@v4
         with:
           name: TKKN6-PPSSPP-Stage1-APK
-          path: ppsspp/android/build/outputs/apk/**/*.apk
+          path: ppsspp/android/**/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
-      # 12. Upload TKKN6 web assets
       - name: Upload TKKN6 Web Assets
         uses: actions/upload-artifact@v4
         with:
