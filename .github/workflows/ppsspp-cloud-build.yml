@@ -57,11 +57,11 @@ jobs:
           # The Android platform / build-tools are downloaded by Gradle itself (licenses are accepted above).
 
       - name: Apply TKKN6 integration patch (embedded in this workflow)
-        shell: bash
+        shell: python3 {0}
         run: |
-          set -eu
-          # Decode quietly (no -x: the base64 block would flood the log).
-          tr -d ' \r' <<'PATCH_B64' | base64 -d > "$RUNNER_TEMP/tkkn6-ppsspp.patch"
+          import base64, hashlib, os, subprocess, sys
+
+          PATCH_B64 = """
           ZGlmZiAtLWdpdCBhL2FuZHJvaWQvQW5kcm9pZE1hbmlmZXN0LnhtbCBiL2FuZHJvaWQvQW5kcm9p
           ZE1hbmlmZXN0LnhtbAppbmRleCAwNmMzOGJkLi4xNTYxMGM1IDEwMDY0NAotLS0gYS9hbmRyb2lk
           L0FuZHJvaWRNYW5pZmVzdC54bWwKKysrIGIvYW5kcm9pZC9BbmRyb2lkTWFuaWZlc3QueG1sCkBA
@@ -283,27 +283,6 @@ jobs:
           LnJlbW92ZShQUkVGX05BTUUpLmFwcGx5KCk7CisJCQl9CisJCX0KKwl9CisKKwlwcml2YXRlIGJv
           b2xlYW4gaGFzUGVyc2lzdGVkUmVhZEdyYW50KFVyaSB1KSB7CisJCWZvciAoYW5kcm9pZC5jb250
           ZW50LlVyaVBlcm1pc3Npb24gcGVybSA6IGFjdGl2aXR5LmdldENvbnRlbnRSZXNvbHZlcigpLmdl
-          dFBlcnNpc3RlZFVyaVBlcm1pc3Npb25zKCkpIHsKKwkJCWlmIChwZXJtLmdldFVyaSgpLmVxdWFs
-          cyh1KSAmJiBwZXJtLmlzUmVhZFBlcm1pc3Npb24oKSkgcmV0dXJuIHRydWU7CisJCX0KKwkJcmV0
-          dXJuIGZhbHNlOworCX0KKworCUBKYXZhc2NyaXB0SW50ZXJmYWNlCisJcHVibGljIHZvaWQgcGlj
-          a0lzbygpIHsKKwkJYWN0aXZpdHkucnVuT25VaVRocmVhZCgoKSAtPiB7CisJCQl0cnkgeworCQkJ
-          CUludGVudCBpbnRlbnQgPSBuZXcgSW50ZW50KEludGVudC5BQ1RJT05fT1BFTl9ET0NVTUVOVCk7
-          CisJCQkJaW50ZW50LmFkZENhdGVnb3J5KEludGVudC5DQVRFR09SWV9PUEVOQUJMRSk7CisJCQkJ
-          Ly8gTm8gTUlNRSBmaWx0ZXI6IHByb3ZpZGVycyByZXBvcnQgSVNPL0NTTyBmaWxlcyB3aXRoIG1h
-          bnkgZGlmZmVyZW50IHR5cGVzLgorCQkJCS8vIFRoZSBleHRlbnNpb24gaXMgdmFsaWRhdGVkIGFm
-          dGVyIHNlbGVjdGlvbiBpbnN0ZWFkLgorCQkJCWludGVudC5zZXRUeXBlKCIqLyoiKTsKKwkJCQlp
-          bnRlbnQuYWRkRmxhZ3MoSW50ZW50LkZMQUdfR1JBTlRfUkVBRF9VUklfUEVSTUlTU0lPTiB8IElu
-          dGVudC5GTEFHX0dSQU5UX1BFUlNJU1RBQkxFX1VSSV9QRVJNSVNTSU9OKTsKKwkJCQlhY3Rpdml0
-          eS5zdGFydEFjdGl2aXR5Rm9yUmVzdWx0KGludGVudCwgUkVRVUVTVF9QSUNLX0lTTyk7CisJCQl9
-          IGNhdGNoIChFeGNlcHRpb24gZSkgeworCQkJCUxvZy5lKFRBRywgInBpY2tJc28gZmFpbGVkIiwg
-          ZSk7CisJCQkJcmVwb3J0RXJyb3IoIkNvdWxkIG5vdCBvcGVuIHRoZSBBbmRyb2lkIGZpbGUgcGlj
-          a2VyLiIpOworCQkJfQorCQl9KTsKKwl9CisKKwlASmF2YXNjcmlwdEludGVyZmFjZQorCXB1Ymxp
-          YyB2b2lkIGxhdW5jaEVtYmVkZGVkUHBzc3BwKCkgeworCQlhY3Rpdml0eS5ydW5PblVpVGhyZWFk
-          KCgpIC0+IHsKKwkJCWlmIChzZWxlY3RlZFVyaSA9PSBudWxsKSB7CisJCQkJcmVwb3J0RXJyb3Io
-          IlNlbGVjdCBhIFRla2tlbiA2IElTTy9DU08gZmlyc3QuIik7CisJCQkJcmV0dXJuOworCQkJfQor
-          CQkJdHJ5IHsKKwkJCQkvLyBTYW1lLUFQSyBsYXVuY2g6IGV4cGxpY2l0IGNvbXBvbmVudCBpbnNp
-          ZGUgdGhpcyBhcHBsaWNhdGlvbi4KKwkJCQlJbnRlbnQgaW50ZW50ID0gbmV3IEludGVudChJbnRl
-          YWN0aXZpdHkuc3RhcnRBY3Rpdml0eShpbnRlbnQpOworCQkJfSBjYXRjaCAoRXhjZXB0aW9uIGUp
           IHsKKwkJCQlMb2cuZShUQUcsICJsYXVuY2hFbWJlZGRlZFBwc3NwcCBmYWlsZWQiLCBlKTsKKwkJ
           CQlyZXBvcnRFcnJvcigiQ291bGQgbm90IHN0YXJ0IHRoZSBidWlsdC1pbiBlbXVsYXRvcjogIiAr
           IGUuZ2V0TWVzc2FnZSgpKTsKKwkJCX0KKwkJfSk7CisJfQorCisJLyoqIENhbGxlZCBieSBUS0tO
@@ -328,26 +307,6 @@ jobs:
           dGlmeVNlbGVjdGVkKCkgeworCQlpZiAoc2VsZWN0ZWRVcmkgPT0gbnVsbCkgcmV0dXJuOworCQll
           dmFsdWF0ZUpzKCJ3aW5kb3cudGtrbjZPbklzb1NlbGVjdGVkICYmIHdpbmRvdy50a2tuNk9uSXNv
           U2VsZWN0ZWQoIgorCQkJKyBKU09OT2JqZWN0LnF1b3RlKHNlbGVjdGVkTmFtZSkgKyAiLCIgKyBK
-          U09OT2JqZWN0LnF1b3RlKHNlbGVjdGVkVXJpLnRvU3RyaW5nKCkpICsgIik7Iik7CisJfQorCisJ
-          cHJpdmF0ZSBTdHJpbmcgcXVlcnlEaXNwbGF5TmFtZShVcmkgdXJpKSB7CisJCXRyeSAoQ3Vyc29y
-          IGMgPSBhY3Rpdml0eS5nZXRDb250ZW50UmVzb2x2ZXIoKS5xdWVyeSh1cmksIG5ldyBTdHJpbmdb
-          XXtPcGVuYWJsZUNvbHVtbnMuRElTUExBWV9OQU1FfSwgbnVsbCwgbnVsbCwgbnVsbCkpIHsKKwkJ
-          CWlmIChjICE9IG51bGwgJiYgYy5tb3ZlVG9GaXJzdCgpKSB7CisJCQkJU3RyaW5nIG4gPSBjLmdl
-          dFN0cmluZygwKTsKKwkJCQlpZiAobiAhPSBudWxsICYmICFuLmlzRW1wdHkoKSkgcmV0dXJuIG47
-          CisJCQl9CisJCX0gY2F0Y2ggKEV4Y2VwdGlvbiBlKSB7CisJCQlMb2cudyhUQUcsICJkaXNwbGF5
-          IG5hbWUgcXVlcnkgZmFpbGVkIiwgZSk7CisJCX0KKwkJU3RyaW5nIHNlZyA9IHVyaS5nZXRMYXN0
-          UGF0aFNlZ21lbnQoKTsKKwkJcmV0dXJuIHNlZyA9PSBudWxsID8gIiIgOiBzZWcuc3Vic3RyaW5n
-          KHNlZy5sYXN0SW5kZXhPZignLycpICsgMSk7CisJfQorCisJcHJpdmF0ZSBzdGF0aWMgYm9vbGVh
-          biBoYXNBbGxvd2VkRXh0ZW5zaW9uKFN0cmluZyBuYW1lKSB7CisJCVN0cmluZyBsb3dlciA9IG5h
-          bWUgPT0gbnVsbCA/ICIiIDogbmFtZS50b0xvd2VyQ2FzZShMb2NhbGUuUk9PVCk7CisJCWZvciAo
-          U3RyaW5nIGV4dCA6IEFMTE9XRURfRVhUKSBpZiAobG93ZXIuZW5kc1dpdGgoZXh0KSkgcmV0dXJu
-          IHRydWU7CisJCXJldHVybiBmYWxzZTsKKwl9CisKKwlwcml2YXRlIHZvaWQgcmVwb3J0RXJyb3Io
-          U3RyaW5nIG1lc3NhZ2UpIHsKKwkJZXZhbHVhdGVKcygid2luZG93LnRra242TmF0aXZlRXJyb3Ig
-          JiYgd2luZG93LnRra242TmF0aXZlRXJyb3IoIiArIEpTT05PYmplY3QucXVvdGUobWVzc2FnZSkg
-          KyAiKTsiKTsKKwl9CisKKwlwcml2YXRlIHZvaWQgZXZhbHVhdGVKcyhTdHJpbmcgc2NyaXB0KSB7
-          CisJCXdlYlZpZXcucG9zdCgoKSAtPiB3ZWJWaWV3LmV2YWx1YXRlSmF2YXNjcmlwdChzY3JpcHQs
-          IG51bGwpKTsKKwl9Cit9CmRpZmYgLS1naXQgYS9hbmRyb2lkL3Rra242L3Jlcy92YWx1ZXMvdGtr
-          bjYueG1sIGIvYW5kcm9pZC90a2tuNi9yZXMvdmFsdWVzL3Rra242LnhtbApuZXcgZmlsZSBtb2Rl
           IDEwMDY0NAppbmRleCAwMDAwMDAwLi5lNmE0Mjk2Ci0tLSAvZGV2L251bGwKKysrIGIvYW5kcm9p
           ZC90a2tuNi9yZXMvdmFsdWVzL3Rra242LnhtbApAQCAtMCwwICsxLDEwIEBACis8P3htbCB2ZXJz
           aW9uPSIxLjAiIGVuY29kaW5nPSJ1dGYtOCI/PgorPHJlc291cmNlcz4KKwk8IS0tIE92ZXJyaWRl
@@ -358,25 +317,48 @@ jobs:
           aXRlbSBuYW1lPSJhbmRyb2lkOnN0YXR1c0JhckNvbG9yIj4jRkYwQjBCMTA8L2l0ZW0+CisJCTxp
           dGVtIG5hbWU9ImFuZHJvaWQ6bmF2aWdhdGlvbkJhckNvbG9yIj4jRkYwQjBCMTA8L2l0ZW0+CisJ
           PC9zdHlsZT4KKzwvcmVzb3VyY2VzPgo=
-          PATCH_B64
-          GOT=$(sha256sum "$RUNNER_TEMP/tkkn6-ppsspp.patch" | cut -d' ' -f1)
-          echo "patch bytes: $(wc -c < "$RUNNER_TEMP/tkkn6-ppsspp.patch")  sha256: $GOT"
-          if [ "$GOT" != "2ef5400c0f8aa5f03ce3e0b14a0a740548b0d3d6634d6f4d9f84c3757edcfa15" ]; then
-            echo "::error::The embedded patch was altered (checksum mismatch). The workflow file was probably edited or pasted incorrectly. Re-upload the original ppsspp-cloud-build.yml."
-            exit 1
-          fi
-          cd ppsspp
-          echo "PPSSPP checkout: $(git rev-parse HEAD)"
-          if git apply --check --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.patch" 2> "$RUNNER_TEMP/apply.err"; then
-            git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.patch"
-            echo "TKKN6 patch applied."
-            git status --short
-          else
-            echo "::error::The TKKN6 patch does not apply to this PPSSPP checkout. Details below."
-            cat "$RUNNER_TEMP/apply.err"
-            git status --short | head -20
-            exit 1
-          fi
+          """
+          EXPECTED_SHA256 = "2ef5400c0f8aa5f03ce3e0b14a0a740548b0d3d6634d6f4d9f84c3757edcfa15"
+
+          def fail(msg, details=""):
+              print("::error::" + msg)
+              if details:
+                  print(details)
+              sys.exit(1)
+
+          data = base64.b64decode("".join(PATCH_B64.split()))
+          got = hashlib.sha256(data).hexdigest()
+          print("patch bytes:", len(data), "sha256:", got)
+          if got != EXPECTED_SHA256:
+              fail("The embedded patch was altered (checksum mismatch). Re-upload the original ppsspp-cloud-build.yml without editing it.")
+
+          patch_path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "tkkn6-ppsspp.patch")
+          with open(patch_path, "wb") as fh:
+              fh.write(data)
+
+          def run(cmd):
+              return subprocess.run(cmd, cwd="ppsspp", capture_output=True, text=True)
+
+          head = run(["git", "rev-parse", "HEAD"])
+          print("PPSSPP checkout:", head.stdout.strip(), head.stderr.strip())
+
+          check = run(["git", "apply", "--check", "--ignore-whitespace", patch_path])
+          if check.returncode == 0:
+              done = run(["git", "apply", "--ignore-whitespace", patch_path])
+              if done.returncode != 0:
+                  fail("git apply failed", done.stdout + done.stderr)
+              print("TKKN6 patch applied with git apply.")
+          else:
+              print("git apply --check failed:")
+              print(check.stdout + check.stderr)
+              fb = run(["patch", "-p1", "-l", "--no-backup-if-mismatch", "-i", patch_path])
+              print(fb.stdout + fb.stderr)
+              if fb.returncode != 0:
+                  status = run(["git", "status", "--short"])
+                  fail("The TKKN6 patch does not apply to this PPSSPP checkout.", status.stdout)
+              print("TKKN6 patch applied with patch(1).")
+
+          print(run(["git", "status", "--short"]).stdout)
 
       - name: Package TKKN6 web dashboard into the app assets
         shell: bash
