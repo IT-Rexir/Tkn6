@@ -42,12 +42,17 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           accept-android-sdk-licenses: true
-          cmdline-tools-version: latest
-          packages: |
-            platform-tools
-            platforms;android-37
-            cmake;3.22.1
-          ndk: 29.0.14206865
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
+      - name: Install Android NDK and CMake
+        run: |
+          sdkmanager --install \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+          yes | sdkmanager --licenses
+
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
 
       - name: Install Linux dependencies
         run: |
@@ -67,7 +72,6 @@ jobs:
             ppsspp-source
 
           cd ppsspp-source
-
           git submodule update --init --recursive
 
           echo "PPSSPP source downloaded."
@@ -75,42 +79,48 @@ jobs:
 
       - name: Verify Android project
         run: |
-          test -f ppsspp-source/android/gradlew
-          test -f ppsspp-source/android/build.gradle.kts
+          if [ ! -f "ppsspp-source/android/gradlew" ]; then
+            echo "ERROR: Android Gradle wrapper not found."
+            find ppsspp-source -name gradlew
+            exit 1
+          fi
 
-          echo "Android project found."
-          ls -la ppsspp-source/android
+          chmod +x ppsspp-source/android/gradlew
 
       - name: Build PPSSPP Android APK
         working-directory: ppsspp-source/android
         env:
           JAVA_OPTS: -Xmx4g -XX:MaxMetaspaceSize=1g
         run: |
-          chmod +x ./gradlew
+          ./gradlew tasks --all --no-daemon
 
-          ./gradlew \
-            assembleNormalOptimized \
+          ./gradlew assembleNormalOptimized \
             --no-daemon \
             --stacktrace \
             --max-workers=2
 
-      - name: Verify generated APK
+      - name: Find generated APK
+        id: find-apk
         run: |
-          APK="ppsspp-source/android/build/outputs/apk/normal/optimized/android-normal-optimized.apk"
+          APK=$(find ppsspp-source/android -type f \
+            -path "*/build/outputs/apk/*/*.apk" \
+            | head -n 1)
 
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: Expected APK was not generated."
-            find ppsspp-source/android/build/outputs -type f || true
+          if [ -z "$APK" ]; then
+            echo "ERROR: No APK generated."
+            find ppsspp-source/android -type f -name "*.apk"
             exit 1
           fi
 
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "Found APK: $APK"
           ls -lh "$APK"
 
       - name: Upload PPSSPP APK
         uses: actions/upload-artifact@v4
         with:
-          name: PPSSPP-Android-Optimized
-          path: ppsspp-source/android/build/outputs/apk/normal/optimized/android-normal-optimized.apk
+          name: PPSSPP-Android
+          path: ${{ steps.find-apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 14
 
@@ -124,4 +134,3 @@ jobs:
             ppsspp-source/android/build/outputs/logs/
           if-no-files-found: ignore
           retention-days: 7
-          
