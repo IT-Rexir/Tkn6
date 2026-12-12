@@ -1,4 +1,4 @@
-name: Build PPSSPP Android (TKKN6 Stage 1)
+name: Build PPSSPP Android
 
 on:
   workflow_dispatch:
@@ -12,22 +12,17 @@ permissions:
 jobs:
   build-ppsspp:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
 
     steps:
-      - name: Checkout TKKN6 repo
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          path: tkkn6-repo
+          submodules: recursive
 
-      - name: Check ZIP archive
+      - name: Free up disk space
         run: |
-          set -e
-          ZIP_PATH="tkkn6-repo/TKKN6_Cloud_Build_Stage1.zip"
-          ls -lh "$ZIP_PATH"
-          unzip -q -o "$ZIP_PATH" -d ppsspp-src
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          sudo apt-get clean
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -35,62 +30,49 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
         with:
-          accept-android-sdk-licenses: true
+          ndk: "26.3.11579264"
+          cmake: "3.22.1"
+          packages: |
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
 
-      - name: Install Android SDK packages
+      - name: Install build dependencies
         run: |
-          set -e
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          LATEST_SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build p7zip-full unzip
 
-          if [ ! -x "$LATEST_SDKMANAGER" ]; then
-            LATEST_SDKMANAGER="$(command -v sdkmanager)"
+      - name: Configure Gradle & local.properties
+        run: |
+          ANDROID_DIR="android"
+          if [ ! -d "$ANDROID_DIR" ] && [ -d "ppsspp/android" ]; then
+            ANDROID_DIR="ppsspp/android"
           fi
 
-          yes | "$LATEST_SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          echo "Using Android project directory: $ANDROID_DIR"
+          cat <<EOF > "$ANDROID_DIR/local.properties"
+          sdk.dir=$ANDROID_SDK_ROOT
+          ndk.dir=$ANDROID_NDK_ROOT
+          EOF
 
-          "$LATEST_SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "cmake;3.22.1" \
-            "ndk;27.2.12479018"
-
-      - name: Locate Android Gradle project
+      - name: Build PPSSPP APK
         run: |
-          set -e
-          ANDROID_DIR="$(find ppsspp-src -maxdepth 4 -name "gradlew" -printf '%h\n' | head -n 1)"
-          if [ -z "$ANDROID_DIR" ]; then
-            echo "Wala nakit-an ang gradlew sa sulod sa ppsspp-src."
-            find ppsspp-src -maxdepth 3
-            exit 1
+          ANDROID_DIR="android"
+          if [ ! -d "$ANDROID_DIR" ] && [ -d "ppsspp/android" ]; then
+            ANDROID_DIR="ppsspp/android"
           fi
-          echo "ANDROID_DIR=$ANDROID_DIR" >> "$GITHUB_ENV"
-          chmod +x "$ANDROID_DIR/gradlew"
 
-      - name: List available build tasks
-        run: |
-          set -e
           cd "$ANDROID_DIR"
-          ./gradlew --no-daemon tasks --all | grep -i -E "assemble|bundle|optimized" | tee "$GITHUB_WORKSPACE/build-tasks.txt" || true
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon -PANDROID_ABI=arm64-v8a
 
-      - name: Build PPSSPP Android
-        run: |
-          set -e
-          cd "$ANDROID_DIR"
-          ./gradlew --no-daemon assembleNormalOptimized
-
-      - name: Upload built APK / AAB artifacts
-        if: always()
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ppsspp-android-build
-          path: |
-            ppsspp-src/**/build/outputs/**/*.apk
-            ppsspp-src/**/build/outputs/**/*.aab
-            build-tasks.txt
-          if-no-files-found: warn
+          name: ppsspp-android-debug
+          path: "**/build/outputs/apk/**/*.apk"
+          if-no-files-found: error
           
