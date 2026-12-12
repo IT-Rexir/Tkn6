@@ -1,5 +1,5 @@
 
-name: TKKN6 PPSSPP Cloud Build
+name: Build PPSSPP Android APK
 
 on:
   workflow_dispatch:
@@ -10,130 +10,61 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: tkkn6-ppsspp-build
-  cancel-in-progress: true
-
 jobs:
-  build-ppsspp:
-    name: Build Official PPSSPP Android
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
 
     steps:
-      - name: Checkout TKKN6
+      - name: Checkout PPSSPP repository
         uses: actions/checkout@v4
+        with:
+          repository: hrydgard/ppsspp
+          submodules: recursive
+          fetch-depth: 0
 
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      # Install command-line tools and add sdkmanager to PATH.
-      # IMPORTANT: Empty packages prevents the previous multiline error.
-      - name: Set up Android SDK tools
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          packages: ''
 
-      - name: Install required Android packages
+      - name: Show available Android SDK packages
+        run: |
+          sdkmanager --list
+          
+      - name: Install Android SDK packages
         run: |
           set -e
+          yes | sdkmanager --licenses || true
 
           sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-37"
+          sdkmanager --install --channel=3 "platforms;android-37"
           sdkmanager --install "build-tools;35.0.0"
           sdkmanager --install "ndk;29.0.14206865"
           sdkmanager --install "cmake;3.22.1"
 
           echo "Android packages installed."
 
-      - name: Configure Android environment
-        run: |
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-
-          sdkmanager --list_installed
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git \
-            ninja-build \
-            unzip \
-            p7zip-full
-
-      - name: Download official PPSSPP source
-        run: |
-          git clone \
-            --depth 1 \
-            --recurse-submodules \
-            https://github.com/hrydgard/ppsspp.git \
-            ppsspp-source
-
-          cd ppsspp-source
-          git submodule update --init --recursive
-
-          echo "PPSSPP revision:"
-          git rev-parse HEAD
-
-      - name: Verify PPSSPP Android project
-        run: |
-          test -f ppsspp-source/android/gradlew
-
-          chmod +x ppsspp-source/android/gradlew
-
-          echo "Android project verified."
-
-      - name: Build PPSSPP normalOptimized
-        working-directory: ppsspp-source/android
-        env:
-          JAVA_OPTS: -Xmx4g -XX:MaxMetaspaceSize=1g
-        run: |
-          ./gradlew assembleNormalOptimized \
-            --no-daemon \
-            --stacktrace \
-            --max-workers=2
-
-      - name: Find generated APK
-        id: find-apk
+      - name: Build PPSSPP
         run: |
           set -e
+          git submodule update --init --recursive
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleNormalOptimized
 
-          APK=$(find ppsspp-source/android/build/outputs/apk \
-            -type f -name "*.apk" \
-            | grep -i normal \
-            | head -n 1)
+      - name: Find APK files
+        run: |
+          echo "Searching for generated APK files..."
+          find android/build/outputs -type f -name "*.apk" || true
 
-          if [ -z "$APK" ]; then
-            echo "APK not found."
-            find ppsspp-source/android/build/outputs -type f || true
-            exit 1
-          fi
-
-          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
-
-          echo "APK found:"
-          ls -lh "$APK"
-
-      - name: Upload PPSSPP APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PPSSPP-Android-Optimized
-          path: ${{ steps.find-apk.outputs.apk_path }}
+          name: PPSSPP-Android-APK
+          path: android/build/outputs/**/*.apk
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload build diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PPSSPP-Build-Logs
-          path: |
-            ppsspp-source/android/build/reports/
-            ppsspp-source/android/build/outputs/logs/
-          if-no-files-found: ignore
           retention-days: 7
           
