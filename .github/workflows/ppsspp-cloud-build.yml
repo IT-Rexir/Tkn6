@@ -282,22 +282,6 @@ jobs:
           LnJlbW92ZShQUkVGX05BTUUpLmFwcGx5KCk7CisJCQl9CisJCX0KKwl9CisKKwlwcml2YXRlIGJv
           b2xlYW4gaGFzUGVyc2lzdGVkUmVhZEdyYW50KFVyaSB1KSB7CisJCWZvciAoYW5kcm9pZC5jb250
           ZW50LlVyaVBlcm1pc3Npb24gcGVybSA6IGFjdGl2aXR5LmdldENvbnRlbnRSZXNvbHZlcigpLmdl
-          dFBlcnNpc3RlZFVyaVBlcm1pc3Npb25zKCkpIHsKKwkJCWlmIChwZXJtLmdldFVyaSgpLmVxdWFs
-          cyh1KSAmJiBwZXJtLmlzUmVhZFBlcm1pc3Npb24oKSkgcmV0dXJuIHRydWU7CisJCX0KKwkJcmV0
-          dXJuIGZhbHNlOworCX0KKworCUBKYXZhc2NyaXB0SW50ZXJmYWNlCisJcHVibGljIHZvaWQgcGlj
-          a0lzbygpIHsKKwkJYWN0aXZpdHkucnVuT25VaVRocmVhZCgoKSAtPiB7CisJCQl0cnkgeworCQkJ
-          CUludGVudCBpbnRlbnQgPSBuZXcgSW50ZW50KEludGVudC5BQ1RJT05fT1BFTl9ET0NVTUVOVCk7
-          CisJCQkJaW50ZW50LmFkZENhdGVnb3J5KEludGVudC5DQVRFR09SWV9PUEVOQUJMRSk7CisJCQkJ
-          Ly8gTm8gTUlNRSBmaWx0ZXI6IHByb3ZpZGVycyByZXBvcnQgSVNPL0NTTyBmaWxlcyB3aXRoIG1h
-          bnkgZGlmZmVyZW50IHR5cGVzLgorCQkJCS8vIFRoZSBleHRlbnNpb24gaXMgdmFsaWRhdGVkIGFm
-          dGVyIHNlbGVjdGlvbiBpbnN0ZWFkLgorCQkJCWludGVudC5zZXRUeXBlKCIqLyoiKTsKKwkJCQlp
-          bnRlbnQuYWRkRmxhZ3MoSW50ZW50LkZMQUdfR1JBTlRfUkVBRF9VUklfUEVSTUlTU0lPTiB8IElu
-          dGVudC5GTEFHX0dSQU5UX1BFUlNJU1RBQkxFX1VSSV9QRVJNSVNTSU9OKTsKKwkJCQlhY3Rpdml0
-          eS5zdGFydEFjdGl2aXR5Rm9yUmVzdWx0KGludGVudCwgUkVRVUVTVF9QSUNLX0lTTyk7CisJCQl9
-          IGNhdGNoIChFeGNlcHRpb24gZSkgeworCQkJCUxvZy5lKFRBRywgInBpY2tJc28gZmFpbGVkIiwg
-          ZSk7CisJCQkJcmVwb3J0RXJyb3IoIkNvdWxkIG5vdCBvcGVuIHRoZSBBbmRyb2lkIGZpbGUgcGlj
-          a2VyLiIpOworCQkJfQorCQl9KTsKKwl9CisKKwlASmF2YXNjcmlwdEludGVyZmFjZQorCXB1Ymxp
-          YyB2b2lkIGxhdW5jaEVtYmVkZGVkUHBzc3BwKCkgeworCQlhY3Rpdml0eS5ydW5PblVpVGhyZWFk
           KCgpIC0+IHsKKwkJCWlmIChzZWxlY3RlZFVyaSA9PSBudWxsKSB7CisJCQkJcmVwb3J0RXJyb3Io
           IlNlbGVjdCBhIFRla2tlbiA2IElTTy9DU08gZmlyc3QuIik7CisJCQkJcmV0dXJuOworCQkJfQor
           CQkJdHJ5IHsKKwkJCQkvLyBTYW1lLUFQSyBsYXVuY2g6IGV4cGxpY2l0IGNvbXBvbmVudCBpbnNp
@@ -366,12 +350,28 @@ jobs:
       - name: Package TKKN6 web dashboard into the app assets
         shell: bash
         run: |
-          set -euxo pipefail
-          DEST=ppsspp/android/tkkn6/assets/tkkn6
+          set -euo pipefail
+          echo "=== Files in repo (top levels) ==="
+          (cd tkkn6 && find . -maxdepth 3 -not -path './.git*' | sort | head -80)
+          # Find the folder that holds dashboard.html, wherever it was uploaded.
+          FOUND=$(cd tkkn6 && find . -name dashboard.html -not -path './.git/*' | head -1)
+          if [ -z "$FOUND" ]; then
+            echo "::error::dashboard.html was not found anywhere in the repository. Upload the TKKN6 web files (index.html, login.html, register.html, reset-password.html, dashboard.html, css/, js/, assets/) to the repo."
+            exit 1
+          fi
+          WEB="$GITHUB_WORKSPACE/tkkn6/$(dirname "$FOUND")"
+          echo "Web root: $WEB"
+          DEST="$GITHUB_WORKSPACE/ppsspp/android/tkkn6/assets/tkkn6"
           mkdir -p "$DEST"
-          cd tkkn6
-          cp index.html login.html register.html reset-password.html dashboard.html "$GITHUB_WORKSPACE/$DEST/"
-          cp -r css js assets "$GITHUB_WORKSPACE/$DEST/"
+          for f in index.html login.html register.html reset-password.html dashboard.html; do
+            [ -f "$WEB/$f" ] || { echo "::error::Missing $f next to dashboard.html"; exit 1; }
+            cp "$WEB/$f" "$DEST/"
+          done
+          for d in css js assets; do
+            [ -d "$WEB/$d" ] || { echo "::error::Missing folder $d next to dashboard.html"; exit 1; }
+            cp -r "$WEB/$d" "$DEST/"
+          done
+          ls -R "$DEST" | head -40
 
       - name: Optional release signing key (from repository secrets)
         shell: bash
