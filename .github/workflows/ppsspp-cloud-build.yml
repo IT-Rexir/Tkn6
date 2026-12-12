@@ -37,8 +37,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK (accepts licenses)
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses (SDK is preinstalled on the runner)
+        shell: bash
+        run: |
+          set -x
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          echo "SDKM=$SDKM" >> "$GITHUB_ENV"
 
       - name: Install NDK and CMake required by PPSSPP
         shell: bash
@@ -46,7 +53,7 @@ jobs:
           set -euxo pipefail
           NDK_VERSION=$(grep -hoE 'ndkVersion[[:space:]]*=[[:space:]]*"[0-9.]+"' ppsspp/android/build.gradle.kts | head -1 | sed -E 's/.*"([0-9.]+)"/\1/')
           test -n "$NDK_VERSION"
-          sdkmanager --install "platform-tools" "cmake;3.22.1" "ndk;$NDK_VERSION"
+          "$SDKM" --install "platform-tools" "cmake;3.22.1" "ndk;$NDK_VERSION"
           # The Android platform / build-tools are downloaded by Gradle itself (licenses are accepted above).
 
       - name: Apply TKKN6 integration patch
