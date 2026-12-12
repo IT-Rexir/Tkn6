@@ -1,0 +1,64 @@
+
+name: TKKN6 PPSSPP Cloud Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout TKKN6
+        uses: actions/checkout@v4
+
+      - name: Extract TKKN6 ZIP
+        run: |
+          mkdir -p tkkn6 extracted
+          unzip -q TKKN6_Cloud_Build_Stage1.zip -d extracted
+          cp -a extracted/TKKN6_BuiltIn_PPSSPP_Integration_Starter/. tkkn6/
+
+      - name: Checkout official PPSSPP source
+        uses: actions/checkout@v4
+        with:
+          repository: hrydgard/ppsspp
+          ref: master
+          submodules: recursive
+          path: ppsspp
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android tools
+        run: |
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1"
+          NDK_VERSION=$(grep -RhoE 'ndkVersion[[:space:]]*=[[:space:]]*"[0-9.]+"' ppsspp/android --include='*.gradle' --include='*.gradle.kts' | head -1 | sed -E 's/.*"([0-9.]+)"/\1/')
+          test -n "$NDK_VERSION"
+          sdkmanager --install "ndk;$NDK_VERSION"
+
+      - name: Build PPSSPP Android APK
+        working-directory: ppsspp/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Upload PPSSPP APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PPSSPP-Android-Stage1
+          path: ppsspp/android/build/outputs/apk/**/*.apk
+
+      - name: Upload TKKN6 assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: TKKN6-Web-Assets
+          path: tkkn6/
+          
