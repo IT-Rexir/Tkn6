@@ -1,0 +1,122 @@
+name: TKKN6 + built-in PPSSPP — build combined APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Official PPSSPP revision the integration patch was written and checked against.
+  # To try a newer PPSSPP, change this to a newer commit/tag; if the patch no longer applies,
+  # the "Apply TKKN6 integration patch" step will say so.
+  PPSSPP_REF: 442466999f464f384519083d84d3ed9f5cd5eb3f
+
+jobs:
+  build-combined-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout TKKN6 repository
+        uses: actions/checkout@v4
+        with:
+          path: tkkn6
+
+      - name: Checkout official PPSSPP source
+        uses: actions/checkout@v4
+        with:
+          repository: hrydgard/ppsspp
+          ref: ${{ env.PPSSPP_REF }}
+          submodules: recursive
+          fetch-depth: 0
+          path: ppsspp
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK (accepts licenses)
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake required by PPSSPP
+        shell: bash
+        run: |
+          set -euxo pipefail
+          NDK_VERSION=$(grep -hoE 'ndkVersion[[:space:]]*=[[:space:]]*"[0-9.]+"' ppsspp/android/build.gradle.kts | head -1 | sed -E 's/.*"([0-9.]+)"/\1/')
+          test -n "$NDK_VERSION"
+          sdkmanager --install "platform-tools" "cmake;3.22.1" "ndk;$NDK_VERSION"
+          # The Android platform / build-tools are downloaded by Gradle itself (licenses are accepted above).
+
+      - name: Apply TKKN6 integration patch
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git -C ppsspp apply --verbose "$GITHUB_WORKSPACE/tkkn6/integration/tkkn6-ppsspp.patch"
+
+      - name: Package TKKN6 web dashboard into the app assets
+        shell: bash
+        run: |
+          set -euxo pipefail
+          DEST=ppsspp/android/tkkn6/assets/tkkn6
+          mkdir -p "$DEST"
+          cd tkkn6
+          cp index.html login.html register.html reset-password.html dashboard.html "$GITHUB_WORKSPACE/$DEST/"
+          cp -r css js assets "$GITHUB_WORKSPACE/$DEST/"
+
+      - name: Optional release signing key (from repository secrets)
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.TKKN6_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.TKKN6_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.TKKN6_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.TKKN6_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ -n "${KS_B64:-}" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.keystore"
+              echo "RELEASE_STORE_PASSWORD=$KS_PASS"
+              echo "RELEASE_KEY_ALIAS=$KS_ALIAS"
+              echo "RELEASE_KEY_PASSWORD=${KEY_PASS:-$KS_PASS}"
+            } > "$RUNNER_TEMP/signing.properties"
+            echo "Using the release key from repository secrets."
+          else
+            : > "$RUNNER_TEMP/signing.properties"
+            echo "No signing secrets set: APK will be signed with the debug key (installable, but cannot update an app signed with a different key)."
+          fi
+
+      - name: Build combined TKKN6 + PPSSPP release APK (arm64-v8a)
+        working-directory: ppsspp
+        shell: bash
+        run: |
+          set -euxo pipefail
+          chmod +x ./gradlew
+          ARGS=()
+          while IFS= read -r line; do [ -n "$line" ] && ARGS+=("-P$line"); done < "$RUNNER_TEMP/signing.properties"
+          ./gradlew --no-daemon --stacktrace :android:assembleTkkn6Release \
+            -PANDROID_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER)) \
+            -PANDROID_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}-tkkn6" \
+            "${ARGS[@]}"
+
+      - name: Verify the APK really contains both TKKN6 and PPSSPP
+        shell: bash
+        run: |
+          set -euxo pipefail
+          APK=$(find ppsspp/android/build/outputs/apk -name '*.apk' | head -1)
+          echo "APK=$APK"
+          unzip -l "$APK" > "$RUNNER_TEMP/apk.txt"
+          grep -q 'lib/arm64-v8a/libppsspp_jni.so' "$RUNNER_TEMP/apk.txt"
+          grep -q 'assets/tkkn6/dashboard.html' "$RUNNER_TEMP/apk.txt"
+          grep -q 'assets/tkkn6/js/firebase.js' "$RUNNER_TEMP/apk.txt"
+          echo "$APK" > "$RUNNER_TEMP/apk_path.txt"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TKKN6-with-PPSSPP-apk
+          path: ppsspp/android/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          
