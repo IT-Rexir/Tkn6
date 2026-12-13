@@ -1,4 +1,4 @@
-name: TKKN6 + built-in PPSSPP — build combined APK
+name: TKKN6 + built-in PPSSPP — build 4.1 combined APK
 
 on:
   workflow_dispatch:
@@ -152,7 +152,10 @@ jobs:
             [ -d "$WEB/$d" ] || { echo "::error::Missing folder $d next to dashboard.html"; exit 1; }
             cp -r "$WEB/$d" "$DEST/"
           done
-          grep -q 'build 3' "$DEST/dashboard.html" || echo "::warning::dashboard.html has no build tag - the web files may be an old version."
+          grep -q 'build 4.1' "$DEST/dashboard.html" || echo "::warning::dashboard.html has no build 4.1 tag."
+          test -f "$DEST/js/dashboard.js"
+          test -f "$DEST/js/config-game.js"
+          test -d "$DEST/assets/characters"
           ls -R "$DEST" | head -40
 
       - name: Relax PPSSPP Gradle JDK auto-download (use the runner's JDK 21)
@@ -218,12 +221,13 @@ jobs:
           grep -q 'lib/arm64-v8a/libppsspp_jni.so' "$RUNNER_TEMP/apk.txt"
           grep -q 'assets/tkkn6/dashboard.html' "$RUNNER_TEMP/apk.txt"
           grep -q 'assets/tkkn6/js/firebase.js' "$RUNNER_TEMP/apk.txt"
+          grep -q 'assets/tkkn6/js/dashboard.js' "$RUNNER_TEMP/apk.txt"
           echo "$APK" > "$RUNNER_TEMP/apk_path.txt"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TKKN6-with-PPSSPP-apk
+          name: TKKN6-build-4.1-with-PPSSPP-apk
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
           
