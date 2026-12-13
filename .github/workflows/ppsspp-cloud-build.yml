@@ -8,8 +8,6 @@ permissions:
 
 env:
   # Official PPSSPP revision the integration patch was written and checked against.
-  # To try a newer PPSSPP, change this to a newer commit/tag; if the patch no longer applies,
-  # the "Apply TKKN6 integration patch" step will say so.
   PPSSPP_REF: 442466999f464f384519083d84d3ed9f5cd5eb3f
 
 jobs:
@@ -54,165 +52,48 @@ jobs:
           NDK_VERSION=$(grep -hoE 'ndkVersion[[:space:]]*=[[:space:]]*"[0-9.]+"' ppsspp/android/build.gradle.kts | head -1 | sed -E 's/.*"([0-9.]+)"/\1/')
           test -n "$NDK_VERSION"
           "$SDKM" --install "platform-tools" "cmake;3.22.1" "ndk;$NDK_VERSION"
-          # The Android platform / build-tools are downloaded by Gradle itself (licenses are accepted above).
 
-      - name: Apply TKKN6 integration patch (embedded in this workflow)
-        shell: python3 {0}
+      - name: Locate the TKKN6 integration folder (patch, Java sources, icon)
+        shell: bash
         run: |
-          import base64, hashlib, os, subprocess, sys, zlib
+          set -euo pipefail
+          P=$(cd tkkn6 && find . -name tkkn6-ppsspp.patch -not -path './.git/*' | head -1)
+          if [ -z "$P" ]; then
+            echo "::error::integration/tkkn6-ppsspp.patch was not found in the repository. Upload the whole integration/ folder from the latest TKKN6 zip."
+            exit 1
+          fi
+          INT="$GITHUB_WORKSPACE/tkkn6/$(dirname "${P#./}")"
+          for need in tkkn6-ppsspp.patch java android-res; do
+            [ -e "$INT/$need" ] || { echo "::error::Missing $need inside $INT. Upload the whole integration/ folder from the latest TKKN6 zip."; exit 1; }
+          done
+          echo "INTEGRATION_DIR=$INT" >> "$GITHUB_ENV"
+          ls -R "$INT" | head -60
 
-          # Compressed + base64 patch (kept small so it survives copy/paste).
-          PATCH_B64 = """
-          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
-          """
-          EXPECTED_B64_CHARS = 7572
-          EXPECTED_SHA256 = "2ef5400c0f8aa5f03ce3e0b14a0a740548b0d3d6634d6f4d9f84c3757edcfa15"
+      - name: Apply TKKN6 integration patch
+        working-directory: ppsspp
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git apply --verbose --ignore-whitespace "$INTEGRATION_DIR/tkkn6-ppsspp.patch"
+          git status --short
 
-          def fail(msg, details=""):
-              print("::error::" + msg)
-              if details:
-                  print(details)
-              sys.exit(1)
+      - name: Add TKKN6 Java sources and launcher icon
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cp "$INTEGRATION_DIR"/java/*.java ppsspp/android/src/org/ppsspp/ppsspp/
+          mkdir -p ppsspp/android/tkkn6/res
+          cp -r "$INTEGRATION_DIR/android-res/." ppsspp/android/tkkn6/res/
+          ls ppsspp/android/src/org/ppsspp/ppsspp/ | grep TKKN6
+          find ppsspp/android/tkkn6/res -type f | sort
 
-          clean = "".join(PATCH_B64.split())
-          print("embedded text chars:", len(clean), "expected:", EXPECTED_B64_CHARS)
-          if len(clean) != EXPECTED_B64_CHARS:
-              fail("The workflow file was cut or altered when it was pasted (embedded data is %d chars, should be %d). Paste the complete file again, or upload it instead of pasting." % (len(clean), EXPECTED_B64_CHARS))
-          try:
-              data = zlib.decompress(base64.b64decode(clean))
-          except Exception as exc:
-              fail("Could not decode the embedded patch: %s" % exc)
-          got = hashlib.sha256(data).hexdigest()
-          print("patch bytes:", len(data), "sha256:", got)
-          if got != EXPECTED_SHA256:
-              fail("The embedded patch was altered (checksum mismatch).")
-
-          patch_path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "tkkn6-ppsspp.patch")
-          with open(patch_path, "wb") as fh:
-              fh.write(data)
-
-          def run(cmd):
-              return subprocess.run(cmd, cwd="ppsspp", capture_output=True, text=True)
-
-          head = run(["git", "rev-parse", "HEAD"])
-          print("PPSSPP checkout:", head.stdout.strip(), head.stderr.strip())
-
-          check = run(["git", "apply", "--check", "--ignore-whitespace", patch_path])
-          if check.returncode == 0:
-              done = run(["git", "apply", "--ignore-whitespace", patch_path])
-              if done.returncode != 0:
-                  fail("git apply failed", done.stdout + done.stderr)
-              print("TKKN6 patch applied with git apply.")
-          else:
-              print("git apply --check failed:")
-              print(check.stdout + check.stderr)
-              fb = run(["patch", "-p1", "-l", "--no-backup-if-mismatch", "-i", patch_path])
-              print(fb.stdout + fb.stderr)
-              if fb.returncode != 0:
-                  status = run(["git", "status", "--short"])
-                  fail("The TKKN6 patch does not apply to this PPSSPP checkout.", status.stdout)
-              print("TKKN6 patch applied with patch(1).")
-
-          print(run(["git", "status", "--short"]).stdout)
+      - name: Allow access to the shared TKKN6PSP folder (Android 11+ all-files access)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          M=ppsspp/android/AndroidManifest.xml
+          grep -q 'MANAGE_EXTERNAL_STORAGE' "$M" || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />#' "$M"
+          grep -q 'MANAGE_EXTERNAL_STORAGE' "$M"
 
       - name: Package TKKN6 web dashboard into the app assets
         shell: bash
@@ -253,6 +134,7 @@ jobs:
             [ -d "$WEB/$d" ] || { echo "::error::Missing folder $d next to dashboard.html"; exit 1; }
             cp -r "$WEB/$d" "$DEST/"
           done
+          grep -q 'build 3' "$DEST/dashboard.html" || echo "::warning::dashboard.html has no build tag - the web files may be an old version."
           ls -R "$DEST" | head -40
 
       - name: Relax PPSSPP Gradle JDK auto-download (use the runner's JDK 21)
@@ -318,6 +200,7 @@ jobs:
           grep -q 'lib/arm64-v8a/libppsspp_jni.so' "$RUNNER_TEMP/apk.txt"
           grep -q 'assets/tkkn6/dashboard.html' "$RUNNER_TEMP/apk.txt"
           grep -q 'assets/tkkn6/js/firebase.js' "$RUNNER_TEMP/apk.txt"
+          grep -q 'assets/tkkn6/js/game-config.js' "$RUNNER_TEMP/apk.txt"
           echo "$APK" > "$RUNNER_TEMP/apk_path.txt"
 
       - name: Upload APK
