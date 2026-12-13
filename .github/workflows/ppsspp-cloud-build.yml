@@ -57,12 +57,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          INT=""
+          # 1) Look for the integration folder directly in the repo.
           P=$(cd tkkn6 && find . -name tkkn6-ppsspp.patch -not -path './.git/*' | head -1)
-          if [ -z "$P" ]; then
-            echo "::error::integration/tkkn6-ppsspp.patch was not found in the repository. Upload the whole integration/ folder from the latest TKKN6 zip."
+          if [ -n "$P" ]; then
+            INT="$GITHUB_WORKSPACE/tkkn6/$(dirname "${P#./}")"
+          else
+            # 2) Not found: a ZIP uploaded to the repo may contain it. Unzip it automatically.
+            N=0
+            while IFS= read -r Z; do
+              N=$((N+1))
+              OUT="$RUNNER_TEMP/intzip$N"
+              mkdir -p "$OUT"
+              echo "Unzipping $Z"
+              unzip -oq "$Z" -d "$OUT" || continue
+              F=$(find "$OUT" -name tkkn6-ppsspp.patch | head -1)
+              if [ -n "$F" ]; then INT="$(dirname "$F")"; break; fi
+            done < <(cd tkkn6 && find . -iname '*.zip' -not -path './.git/*' | sed "s|^\./|$GITHUB_WORKSPACE/tkkn6/|")
+          fi
+          if [ -z "$INT" ]; then
+            echo "::error::tkkn6-ppsspp.patch was not found in the repository or inside any uploaded ZIP. Upload the integration/ folder (it contains tkkn6-ppsspp.patch, java/ and android-res/) from the latest TKKN6 zip."
+            echo "=== Files in repo (top levels) ==="
+            (cd tkkn6 && find . -maxdepth 3 -not -path './.git*' | sort | head -80)
             exit 1
           fi
-          INT="$GITHUB_WORKSPACE/tkkn6/$(dirname "${P#./}")"
           for need in tkkn6-ppsspp.patch java android-res; do
             [ -e "$INT/$need" ] || { echo "::error::Missing $need inside $INT. Upload the whole integration/ folder from the latest TKKN6 zip."; exit 1; }
           done
