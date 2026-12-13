@@ -1,4 +1,4 @@
-name: TKKN6 + built-in PPSSPP — build 4.3 combined APK
+name: TKKN6 + built-in PPSSPP — build 4.4 combined APK
 
 on:
   workflow_dispatch:
@@ -178,7 +178,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TKKN6-with-PPSSPP-apk
+          name: TKKN6-4.4-with-PPSSPP-apk
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
