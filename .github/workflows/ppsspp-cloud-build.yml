@@ -1,4 +1,4 @@
-name: TKKN6 + built-in PPSSPP — build 4.4 combined APK
+name: TKKN6 + built-in PPSSPP — build 4.5 combined APK
 
 on:
   workflow_dispatch:
@@ -55,6 +55,10 @@ jobs:
                    js/reset-password.js js/config-game.js assets/characters; do
             if [ ! -e "$PROJECT/$p" ]; then echo "::error::Missing file: $p"; MISSING=1; fi
           done
+          # Build 4.5: ISO download progress (native polling + page UI) must be present.
+          grep -q 'download_progress' "$PROJECT/integration/java/TKKN6WebBridge.java" || { echo "::error::Native download progress is missing from TKKN6WebBridge.java"; MISSING=1; }
+          grep -q 'isoProgress' "$PROJECT/dashboard.html" || { echo "::error::Progress bar is missing from dashboard.html"; MISSING=1; }
+          grep -q 'download_progress' "$PROJECT/js/dashboard.js" || { echo "::error::Progress handler is missing from js/dashboard.js"; MISSING=1; }
           [ "$MISSING" = 0 ] || exit 1
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
 
@@ -174,11 +178,13 @@ jobs:
                    assets/tkkn6/js/firebase.js assets/tkkn6/js/dashboard.js; do
             grep -q "$f" "$RUNNER_TEMP/apk.txt" || { echo "::error::APK is missing $f"; exit 1; }
           done
+          # The progress UI must really be inside the packaged dashboard.
+          unzip -p "$APK" assets/tkkn6/dashboard.html | grep -q 'isoProgress' || { echo "::error::APK dashboard has no download progress bar"; exit 1; }
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TKKN6-4.4-with-PPSSPP-apk
+          name: TKKN6-4.5-with-PPSSPP-apk
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
