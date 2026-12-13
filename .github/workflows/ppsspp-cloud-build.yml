@@ -1,4 +1,4 @@
-name: TKKN6 + built-in PPSSPP — build 4.1 combined APK
+name: TKKN6 + built-in PPSSPP — build 4.3 combined APK
 
 on:
   workflow_dispatch:
@@ -152,9 +152,10 @@ jobs:
             [ -d "$WEB/$d" ] || { echo "::error::Missing folder $d next to dashboard.html"; exit 1; }
             cp -r "$WEB/$d" "$DEST/"
           done
-          grep -q 'build 4.1' "$DEST/dashboard.html" || echo "::warning::dashboard.html has no build 4.1 tag."
+          grep -q 'Build 4.3' "$DEST/dashboard.html" || echo "::warning::dashboard.html has no Build 4.3 tag."
           test -f "$DEST/js/dashboard.js"
           test -f "$DEST/js/config-game.js"
+          test -d "$DEST/assets/characters"
           test -d "$DEST/assets/characters"
           ls -R "$DEST" | head -40
 
