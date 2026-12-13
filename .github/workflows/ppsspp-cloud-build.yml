@@ -153,6 +153,13 @@ jobs:
             cp -r "$WEB/$d" "$DEST/"
           done
           grep -q 'build 3' "$DEST/dashboard.html" || echo "::warning::dashboard.html has no build tag - the web files may be an old version."
+          echo "=== game-config.js copies found in the repo ==="
+          (cd tkkn6 && find . -name game-config.js -not -path './.git/*')
+          echo "=== game-config.js that goes into the APK ==="
+          cat "$DEST/js/game-config.js"
+          if grep -Eq 'TEKKEN_ISO_URL[[:space:]]*=[[:space:]]*(""|'"''"')' "$DEST/js/game-config.js"; then
+            echo "::warning::TEKKEN_ISO_URL is EMPTY in the js/game-config.js that is packaged into the APK. Edit that file in the repo, then run the build again."
+          fi
           ls -R "$DEST" | head -40
 
       - name: Relax PPSSPP Gradle JDK auto-download (use the runner's JDK 21)
