@@ -16,12 +16,15 @@ jobs:
     timeout-minutes: 120
 
     steps:
+
+      # 1. Checkout TKKN6 repository
       - name: Checkout TKKN6 repository
         uses: actions/checkout@v4
         with:
           path: tkkn6
 
-      - name: Find project and validate required files
+      # 2. Find and validate project
+      - name: Find TKKN6 project and check all files
         shell: bash
         run: |
           set -euo pipefail
@@ -30,24 +33,35 @@ jobs:
             find "$1" \
               -path '*/integration/tkkn6-ppsspp.patch' \
               -not -path '*/.git/*' \
-              | sort | head -n 1
+              -print -quit
           }
 
           PATCH="$(find_patch "$GITHUB_WORKSPACE/tkkn6")"
 
           if [ -z "$PATCH" ]; then
             N=0
+
             while IFS= read -r ZIP_FILE; do
               N=$((N+1))
+
               mkdir -p "$RUNNER_TEMP/project$N"
-              unzip -oq "$ZIP_FILE" -d "$RUNNER_TEMP/project$N" || continue
+
+              echo "Extracting: $ZIP_FILE"
+
+              unzip -oq "$ZIP_FILE" \
+                -d "$RUNNER_TEMP/project$N" || continue
+
               PATCH="$(find_patch "$RUNNER_TEMP/project$N")"
+
               if [ -n "$PATCH" ]; then
                 break
               fi
+
             done < <(
               find "$GITHUB_WORKSPACE/tkkn6" \
-                -iname '*.zip' -not -path '*/.git/*' | sort -rV
+                -iname '*.zip' \
+                -not -path '*/.git/*' \
+                | sort -rV
             )
           fi
 
@@ -57,6 +71,7 @@ jobs:
           fi
 
           PROJECT="$(dirname "$(dirname "$PATCH")")"
+
           echo "Project folder: $PROJECT"
 
           MISSING=0
@@ -88,40 +103,74 @@ jobs:
             fi
           done
 
+          # Native download progress
           grep -q 'download_progress' \
             "$PROJECT/integration/java/TKKN6WebBridge.java" || {
-              echo "::error::Native download progress is missing."
+              echo "::error::Native download progress missing."
               MISSING=1
             }
 
+          # Dashboard progress bar
           grep -q 'isoProgress' "$PROJECT/dashboard.html" || {
-            echo "::error::Dashboard progress bar is missing."
+            echo "::error::Dashboard progress bar missing."
             MISSING=1
           }
 
+          # JavaScript progress handler
           grep -q 'download_progress' "$PROJECT/js/dashboard.js" || {
-            echo "::error::Dashboard progress handler is missing."
+            echo "::error::Download progress handler missing."
             MISSING=1
           }
 
-          # The Android app must launch index.html first.
-          grep -Fq 'START_URL = "https://" + HOST + "/index.html"' \
+          # Verify first page is index.html
+          grep -Fq \
+            'START_URL = "https://" + HOST + "/index.html"' \
             "$PROJECT/integration/java/TKKN6Activity.java" || {
-              echo "::error::TKKN6Activity is not configured to launch index.html."
+              echo "::error::index.html is not configured as startup page."
               MISSING=1
             }
 
-          # Confirm Supabase configuration is not left as a template.
-          if grep -Eq 'YOUR-PROJECT-REF|YOUR-ANON-PUBLIC-KEY' \
-            "$PROJECT/js/supabase.js"; then
-            echo "::error::Supabase placeholders found in js/supabase.js."
-            MISSING=1
-          fi
+          # Verify actual Supabase configuration.
+          # Do not reject placeholder text inside isConfigured checks.
+          python3 - "$PROJECT/js/supabase.js" <<'PY'
+          import re
+          import sys
+
+          from pathlib import Path
+
+          file = Path(sys.argv[1])
+          source = file.read_text(encoding="utf-8")
+
+          url = re.search(
+              r'export\s+const\s+SUPABASE_URL\s*=\s*"([^"]*)"',
+              source
+          )
+
+          key = re.search(
+              r'export\s+const\s+SUPABASE_ANON_KEY\s*=\s*"([^"]*)"',
+              source
+          )
+
+          if not url or not key:
+              raise SystemExit("ERROR: Supabase configuration missing.")
+
+          if not url.group(1).startswith("https://"):
+              raise SystemExit("ERROR: Invalid Supabase URL.")
+
+          if "YOUR-PROJECT-REF" in url.group(1):
+              raise SystemExit("ERROR: Supabase URL is not configured.")
+
+          if not key.group(1) or key.group(1) == "YOUR-ANON-PUBLIC-KEY":
+              raise SystemExit("ERROR: Supabase Publishable Key missing.")
+
+          print("Supabase configuration verified.")
+          PY
 
           [ "$MISSING" -eq 0 ] || exit 1
 
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
 
+      # 3. Checkout official PPSSPP source
       - name: Checkout official PPSSPP source
         uses: actions/checkout@v4
         with:
@@ -131,12 +180,14 @@ jobs:
           fetch-depth: 0
           path: ppsspp
 
-      - name: Set up Java 21
+      # 4. Setup Java
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
+      # 5. Install Android SDK, NDK and CMake
       - name: Install Android NDK and CMake
         shell: bash
         run: |
@@ -149,7 +200,10 @@ jobs:
               -name sdkmanager -type f | sort -V | tail -n 1)"
           fi
 
-          test -x "$SDKM"
+          if [ ! -x "$SDKM" ]; then
+            echo "::error::Android sdkmanager not found."
+            exit 1
+          fi
 
           yes | "$SDKM" --licenses >/dev/null || true
 
@@ -165,29 +219,40 @@ jobs:
             exit 1
           fi
 
+          echo "Installing NDK: $NDK_VERSION"
+
           "$SDKM" --install \
             platform-tools \
             "cmake;3.22.1" \
             "ndk;$NDK_VERSION"
 
+      # 6. Apply integration patch
       - name: Apply TKKN6 integration patch
         working-directory: ppsspp
         shell: bash
         run: |
           set -euo pipefail
 
+          git apply --check --ignore-whitespace \
+            "$PROJECT/integration/tkkn6-ppsspp.patch"
+
           git apply --verbose --ignore-whitespace \
             "$PROJECT/integration/tkkn6-ppsspp.patch"
 
           git status --short
 
-      - name: Add TKKN6 Android and web files
+      # 7. Copy TKKN6 Java and web files
+      - name: Add TKKN6 Java sources and dashboard
         shell: bash
         run: |
           set -euo pipefail
 
+          DEST_JAVA="ppsspp/android/src/org/ppsspp/ppsspp"
+
+          mkdir -p "$DEST_JAVA"
+
           cp "$PROJECT"/integration/java/*.java \
-            ppsspp/android/src/org/ppsspp/ppsspp/
+            "$DEST_JAVA/"
 
           mkdir -p ppsspp/android/tkkn6/res
 
@@ -198,53 +263,74 @@ jobs:
 
           mkdir -p "$DEST"
 
-          # Main pages
-          cp "$PROJECT"/index.html "$DEST/index.html"
-          cp "$PROJECT"/login.html "$DEST/login.html"
-          cp "$PROJECT"/register.html "$DEST/register.html"
-          cp "$PROJECT"/reset-password.html "$DEST/reset-password.html"
-          cp "$PROJECT"/dashboard.html "$DEST/dashboard.html"
+          # First page
+          cp "$PROJECT/index.html" "$DEST/index.html"
 
-          # Web resources
-          cp -r "$PROJECT"/css "$DEST/"
-          cp -r "$PROJECT"/js "$DEST/"
-          cp -r "$PROJECT"/assets "$DEST/"
+          # Authentication pages
+          cp "$PROJECT/login.html" "$DEST/login.html"
+          cp "$PROJECT/register.html" "$DEST/register.html"
+          cp "$PROJECT/reset-password.html" "$DEST/reset-password.html"
 
-          # Confirm index is packaged in the Android assets folder.
-          test -f "$DEST/index.html"
-          test -f "$DEST/login.html"
-          test -f "$DEST/dashboard.html"
+          # Main dashboard
+          cp "$PROJECT/dashboard.html" "$DEST/dashboard.html"
 
+          # CSS, JavaScript and assets
+          cp -r "$PROJECT/css" "$DEST/"
+          cp -r "$PROJECT/js" "$DEST/"
+          cp -r "$PROJECT/assets" "$DEST/"
+
+          echo "TKKN6 web files copied successfully."
+
+      # 8. Verify Supabase configuration
       - name: Verify Supabase configuration
-        shell: bash
+        shell: python
         run: |
-          set -euo pipefail
+          import re
+          from pathlib import Path
 
-          FILE="ppsspp/android/tkkn6/assets/tkkn6/js/supabase.js"
+          file = Path(
+              "ppsspp/android/tkkn6/assets/tkkn6/js/supabase.js"
+          )
 
-          test -f "$FILE"
+          if not file.is_file():
+              raise SystemExit("ERROR: supabase.js not found.")
 
-          if grep -Eq 'YOUR-PROJECT-REF|YOUR-ANON-PUBLIC-KEY' "$FILE"; then
-            echo "::error::Supabase configuration still contains placeholders."
-            exit 1
-          fi
+          source = file.read_text(encoding="utf-8")
 
-          if ! grep -Eq 'SUPABASE_URL|createClient' "$FILE"; then
-            echo "::error::Supabase configuration file looks incomplete."
-            exit 1
-          fi
+          url = re.search(
+              r'export\s+const\s+SUPABASE_URL\s*=\s*"([^"]*)"',
+              source
+          )
 
-          echo "Supabase configuration file passed placeholder checks."
+          key = re.search(
+              r'export\s+const\s+SUPABASE_ANON_KEY\s*=\s*"([^"]*)"',
+              source
+          )
 
-      - name: Adjust Android manifest and Gradle settings
-        shell: python3 {0}
+          if not url or not key:
+              raise SystemExit("ERROR: Supabase variables missing.")
+
+          if not url.group(1).startswith("https://"):
+              raise SystemExit("ERROR: Invalid Supabase URL.")
+
+          if "YOUR-PROJECT-REF" in url.group(1):
+              raise SystemExit("ERROR: Supabase URL placeholder remains.")
+
+          if not key.group(1) or key.group(1) == "YOUR-ANON-PUBLIC-KEY":
+              raise SystemExit("ERROR: Supabase Publishable Key missing.")
+
+          print("SUCCESS: Supabase configuration verified.")
+
+      # 9. Android permissions and Gradle settings
+      - name: Adjust manifest and Gradle settings
+        shell: python
         run: |
           import os
           import re
 
           manifest = "ppsspp/android/AndroidManifest.xml"
 
-          with open(manifest, "r", encoding="utf-8") as f:
+          with open(manifest, encoding="utf-8") as f:
               source = f.read()
 
           permission = (
@@ -255,8 +341,8 @@ jobs:
           if "android.permission.MANAGE_EXTERNAL_STORAGE" not in source:
               source, count = re.subn(
                   r'(?m)^([ \t]*)<application\b',
-                  lambda match: (
-                      match.group(1) + permission + "\n" + match.group(0)
+                  lambda m: (
+                      m.group(1) + permission + "\n" + m.group(0)
                   ),
                   source,
                   count=1
@@ -264,7 +350,7 @@ jobs:
 
               if count != 1:
                   raise SystemExit(
-                      "::error::Could not update AndroidManifest.xml"
+                      "ERROR: Could not insert storage permission."
                   )
 
               with open(manifest, "w", encoding="utf-8") as f:
@@ -272,7 +358,7 @@ jobs:
 
           settings = "ppsspp/settings.gradle.kts"
 
-          with open(settings, "r", encoding="utf-8") as f:
+          with open(settings, encoding="utf-8") as f:
               source = f.read()
 
           source = re.sub(
@@ -284,12 +370,13 @@ jobs:
           with open(settings, "w", encoding="utf-8") as f:
               f.write(source)
 
-          daemon_file = "ppsspp/gradle/gradle-daemon-jvm.properties"
+          daemon = "ppsspp/gradle/gradle-daemon-jvm.properties"
 
-          if os.path.exists(daemon_file):
-              os.remove(daemon_file)
+          if os.path.exists(daemon):
+              os.remove(daemon)
 
-      - name: Configure optional release signing
+      # 10. Optional release signing
+      - name: Configure APK signing
         shell: bash
         env:
           KS_B64: ${{ secrets.TKKN6_KEYSTORE_BASE64 }}
@@ -302,6 +389,12 @@ jobs:
           : > "$RUNNER_TEMP/signing.properties"
 
           if [ -n "${KS_B64:-}" ]; then
+
+            if [ -z "${KS_PASS:-}" ] || [ -z "${KS_ALIAS:-}" ]; then
+              echo "::error::Incomplete signing configuration."
+              exit 1
+            fi
+
             echo "$KS_B64" | base64 -d \
               > "$RUNNER_TEMP/release.keystore"
 
@@ -311,11 +404,15 @@ jobs:
               echo "RELEASE_KEY_ALIAS=$KS_ALIAS"
               echo "RELEASE_KEY_PASSWORD=${KEY_PASS:-$KS_PASS}"
             } > "$RUNNER_TEMP/signing.properties"
+
+            echo "Release signing configured."
+
           else
-            echo "No release keystore configured; Gradle default signing will be used."
+            echo "No release signing key. Using debug signing."
           fi
 
-      - name: Build TKKN6 combined APK
+      # 11. Build APK
+      - name: Build TKKN6 combined APK arm64-v8a
         working-directory: ppsspp
         shell: bash
         run: |
@@ -329,14 +426,17 @@ jobs:
             [ -n "$LINE" ] && ARGS+=("-P$LINE")
           done < "$RUNNER_TEMP/signing.properties"
 
-          ./gradlew --no-daemon --stacktrace \
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
             :android:assembleTkkn6Release \
             -PANDROID_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER)) \
             -PANDROID_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}-tkkn6" \
             "${ARGS[@]}" \
             2>&1 | tee "$RUNNER_TEMP/gradle.log"
 
-      - name: Verify final APK contents
+      # 12. Verify APK
+      - name: Verify generated APK
         shell: bash
         run: |
           set -euo pipefail
@@ -347,13 +447,13 @@ jobs:
           )"
 
           if [ -z "$APK" ]; then
-            echo "::error::APK file was not generated."
+            echo "::error::APK was not generated."
             exit 1
           fi
 
-          echo "Checking APK: $APK"
+          echo "APK found: $APK"
 
-          unzip -l "$APK" > "$RUNNER_TEMP/apk-files.txt"
+          unzip -l "$APK" > "$RUNNER_TEMP/apk.txt"
 
           for FILE in \
             lib/arm64-v8a/libppsspp_jni.so \
@@ -365,35 +465,45 @@ jobs:
             assets/tkkn6/js/supabase.js \
             assets/tkkn6/js/dashboard.js
           do
-            if ! grep -Fq "$FILE" "$RUNNER_TEMP/apk-files.txt"; then
-              echo "::error::APK is missing: $FILE"
+            grep -Fq "$FILE" "$RUNNER_TEMP/apk.txt" || {
+              echo "::error::APK is missing $FILE"
               exit 1
-            fi
+            }
           done
 
-          # Verify the actual first page is present in the APK.
+          # Verify first page
           unzip -p "$APK" assets/tkkn6/index.html \
-            | grep -q '<html' || {
-              echo "::error::index.html is empty or invalid."
+            | grep -qi '<html' || {
+              echo "::error::index.html missing or invalid."
               exit 1
             }
 
-          # Verify dashboard progress bar.
+          # Verify dashboard progress bar
           unzip -p "$APK" assets/tkkn6/dashboard.html \
             | grep -q 'isoProgress' || {
-              echo "::error::Dashboard progress bar is missing."
+              echo "::error::Dashboard progress bar missing."
               exit 1
             }
 
-          echo "APK verification successful."
+          # Verify Supabase is packaged
+          unzip -p "$APK" assets/tkkn6/js/supabase.js \
+            | grep -q 'SUPABASE_ANON_KEY' || {
+              echo "::error::Supabase configuration missing from APK."
+              exit 1
+            }
 
-      - name: Upload combined APK
+          echo "SUCCESS: APK verification completed."
+
+      # 13. Upload APK
+      - name: Upload TKKN6 APK
         uses: actions/upload-artifact@v4
         with:
           name: TKKN6-4.5-with-PPSSPP-apk
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
+          retention-days: 14
 
+      # 14. Error summary
       - name: Show build error summary
         if: failure()
         shell: bash
@@ -402,18 +512,20 @@ jobs:
 
           if [ -f "$LOG" ]; then
             {
-              echo "### Build error"
+              echo "### TKKN6 Build Error"
               echo '```'
-              grep -E 'error:|^e: |FAILED|AAPT|Duplicate' \
-                "$LOG" | head -n 40 || true
+
+              grep -E \
+                'error:|^e: |FAILED|AAPT|Duplicate|What went wrong' \
+                "$LOG" | head -n 60 || true
 
               sed -n '/What went wrong:/,/\* Try:/p' \
-                "$LOG" | head -n 40 || true
+                "$LOG" | head -n 50 || true
 
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Build failed before Gradle. Check the failed step above." \
+            echo "Build failed before Gradle compilation. Check the failed step." \
               >> "$GITHUB_STEP_SUMMARY"
           fi
           
