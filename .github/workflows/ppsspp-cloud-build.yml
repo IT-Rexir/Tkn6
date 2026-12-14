@@ -111,22 +111,48 @@ jobs:
           cp "$PROJECT"/{index,login,register,reset-password,dashboard}.html "$DEST/"
           cp -r "$PROJECT"/{css,js,assets} "$DEST/"
 
-      - name: Inject Supabase keys (optional, from repository secrets)
-        shell: bash
+      - name: Validate Supabase configuration (allow existing project values)
+        shell: python3 {0}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          set -euo pipefail
-          F="ppsspp/android/tkkn6/assets/tkkn6/js/supabase.js"
-          if [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_ANON_KEY:-}" ]; then
-            sed -i "s|https://YOUR-PROJECT-REF.supabase.co|${SUPABASE_URL}|; s|YOUR-ANON-PUBLIC-KEY|${SUPABASE_ANON_KEY}|" "$F"
-            echo "Supabase keys injected from secrets."
-          fi
-          if grep -q 'YOUR-PROJECT-REF' "$F"; then
-            echo "::error::js/supabase.js still has placeholders. Edit the file, or add repo secrets SUPABASE_URL and SUPABASE_ANON_KEY."
-            exit 1
-          fi
+          import os, re
+          from pathlib import Path
+
+          f = Path("ppsspp/android/tkkn6/assets/tkkn6/js/supabase.js")
+          source = f.read_text(encoding="utf-8")
+
+          # Repository secrets are optional. If supplied, they override the
+          # existing project values without requiring a placeholder in source.
+          url_secret = os.environ.get("SUPABASE_URL", "").strip()
+          key_secret = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+          if bool(url_secret) != bool(key_secret):
+              raise SystemExit("::error::Set BOTH SUPABASE_URL and SUPABASE_ANON_KEY secrets, or neither.")
+
+          def js_string(name):
+              m = re.search(r'export\s+const\s+' + name + r'\s*=\s*["\']([^"\']*)["\']', source)
+              return m.group(1) if m else None
+
+          url = url_secret or js_string("SUPABASE_URL")
+          key = key_secret or js_string("SUPABASE_ANON_KEY")
+          if not url or not url.startswith("https://") or ".supabase.co" not in url:
+              raise SystemExit("::error::Invalid SUPABASE_URL. Check js/supabase.js or repository secrets.")
+          if not key or key in ("YOUR-ANON-PUBLIC-KEY", "YOUR-PUBLISHABLE-KEY"):
+              raise SystemExit("::error::Supabase anon/publishable key is missing. Check js/supabase.js or repository secrets.")
+          if "service_role" in key.lower():
+              raise SystemExit("::error::Never put a Supabase service-role key in the APK.")
+
+          # Replace only the exported constants, preserving auth settings,
+          # Vercel URLs, and the isConfigured placeholder-check expression.
+          if url_secret:
+              source, n = re.subn(r'(export\s+const\s+SUPABASE_URL\s*=\s*)["\'][^"\']*["\']', lambda m: m.group(1) + '"' + url_secret + '"', source, count=1)
+              if n != 1: raise SystemExit("::error::Could not update SUPABASE_URL export.")
+          if key_secret:
+              source, n = re.subn(r'(export\s+const\s+SUPABASE_ANON_KEY\s*=\s*)["\'][^"\']*["\']', lambda m: m.group(1) + '"' + key_secret + '"', source, count=1)
+              if n != 1: raise SystemExit("::error::Could not update SUPABASE_ANON_KEY export.")
+          f.write_text(source, encoding="utf-8")
+          print("Supabase configuration verified; existing project credentials retained unless both secrets were supplied.")
 
       - name: Adjust manifest and Gradle settings
         shell: python3 {0}
