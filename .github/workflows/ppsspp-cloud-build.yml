@@ -62,8 +62,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git apply --check --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
-          git apply --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
+          PATCH_FIXED="$RUNNER_TEMP/tkkn6-ppsspp.fixed.patch"
+          python3 - "$PROJECT/integration/tkkn6-ppsspp.patch" "$PATCH_FIXED" <<'PY'
+          import re, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          t = open(src, encoding='utf-8').read()
+          # Drop the broken 3rd manifest hunk (deep-link filter placed with bad context after ShortcutActivity).
+          t, n = re.subn(r'@@ -112,3 \+112,9 @@\n(?:(?!@@ |diff --git ).*\n)*', '', t, count=1)
+          print('Removed broken manifest hunk:', n)
+          open(dst, 'w', encoding='utf-8', newline='').write(t)
+          PY
+          git apply --check --ignore-whitespace "$PATCH_FIXED"
+          git apply --ignore-whitespace "$PATCH_FIXED"
+          # Add tkkn6://auth deep link inside TKKN6Activity instead.
+          python3 - <<'PY'
+          import re
+          p = 'android/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          if 'android:scheme="tkkn6"' not in s:
+              flt = ('            <intent-filter>\n'
+                     '                <action android:name="android.intent.action.VIEW" />\n'
+                     '                <category android:name="android.intent.category.DEFAULT" />\n'
+                     '                <category android:name="android.intent.category.BROWSABLE" />\n'
+                     '                <data android:scheme="tkkn6" android:host="auth" />\n'
+                     '            </intent-filter>\n')
+              m = re.search(r'android:name="\.TKKN6Activity".*?(?=[ \t]*</activity>)', s, re.S)
+              if not m: raise SystemExit('TKKN6Activity not found in manifest')
+              s = s[:m.end()] + flt + s[m.end():]
+              open(p, 'w', encoding='utf-8').write(s)
+          print('Deep link configured')
+          PY
       - name: Copy TKKN6 native and web assets
         shell: bash
         run: |
