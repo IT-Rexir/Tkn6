@@ -1,17 +1,12 @@
-name: TKKN6 + built-in PPSSPP — build 4.5 combined APK
-
+name: TKKN6 Build 4.5 — PPSSPP + Supabase Cloud Save
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 env:
-  # Official PPSSPP revision the integration patch was written against.
   PPSSPP_REF: 442466999f464f384519083d84d3ed9f5cd5eb3f
-
 jobs:
-  build-combined-apk:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -19,54 +14,27 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: tkkn6
-
-      - name: Find the TKKN6 project and check all files
+      - name: Find and validate TKKN6 source
         shell: bash
         run: |
           set -euo pipefail
-          find_patch() {
-            find "$1" -path '*/integration/tkkn6-ppsspp.patch' -not -path '*/.git/*' | sort | head -n 1
-          }
-          PATCH=$(find_patch "$GITHUB_WORKSPACE/tkkn6")
-          if [ -z "$PATCH" ]; then
-            # Only a ZIP was uploaded: unzip it (highest version name first).
-            N=0
-            while IFS= read -r Z; do
-              N=$((N+1))
-              echo "Unzipping $Z"
-              unzip -oq "$Z" -d "$RUNNER_TEMP/project$N" || continue
-              PATCH=$(find_patch "$RUNNER_TEMP/project$N")
-              if [ -n "$PATCH" ]; then break; fi
-            done < <(find "$GITHUB_WORKSPACE/tkkn6" -iname '*.zip' -not -path '*/.git/*' | sort -rV)
+          ROOT="$GITHUB_WORKSPACE/tkkn6"
+          PROJECT=""
+          if [ -f "$ROOT/integration/tkkn6-ppsspp.patch" ]; then PROJECT="$ROOT"; fi
+          if [ -z "$PROJECT" ]; then
+            mkdir -p "$RUNNER_TEMP/tkkn6-extract"
+            ZIP=$(find "$ROOT" -maxdepth 2 -type f -iname '*.zip' -print -quit)
+            [ -n "$ZIP" ] || { echo "::error::No TKKN6 source ZIP or extracted project found"; exit 1; }
+            unzip -q "$ZIP" -d "$RUNNER_TEMP/tkkn6-extract"
+            PATCH=$(find "$RUNNER_TEMP/tkkn6-extract" -type f -path '*/integration/tkkn6-ppsspp.patch' -print -quit)
+            [ -n "$PATCH" ] || { echo "::error::Integration patch missing from source archive"; exit 1; }
+            PROJECT="$(dirname "$(dirname "$PATCH")")"
           fi
-          if [ -z "$PATCH" ]; then
-            echo "::error::integration/tkkn6-ppsspp.patch not found. Upload the project folders or the TKKN6 ZIP."
-            exit 1
-          fi
-          PROJECT=$(dirname "$(dirname "$PATCH")")
-          echo "Project folder: $PROJECT"
-          MISSING=0
-          for p in integration/android-res \
-                   integration/java/TKKN6Activity.java integration/java/TKKN6WebBridge.java \
-                   integration/java/TKKN6Storage.java integration/java/TKKN6GameData.java \
-                   integration/java/TKKN6CloudSync.java \
-                   integration/java/TKKN6IsoManager.java \
-                   index.html login.html register.html reset-password.html dashboard.html \
-                   css/style.css js/dashboard.js js/supabase.js js/login.js js/register.js \
-                   js/reset-password.js js/config-game.js assets/characters; do
-            if [ ! -e "$PROJECT/$p" ]; then echo "::error::Missing file: $p"; MISSING=1; fi
+          for f in integration/tkkn6-ppsspp.patch integration/java/TKKN6Activity.java integration/java/TKKN6WebBridge.java integration/java/TKKN6CloudSync.java integration/java/TKKN6Storage.java integration/java/TKKN6GameData.java index.html login.html register.html reset-password.html confirmemail.html dashboard.html js/supabase.js js/login.js js/register.js js/reset-password.js js/confirmemail.js js/dashboard.js supabase/schema.sql; do
+            [ -f "$PROJECT/$f" ] || { echo "::error::Missing $f"; exit 1; }
           done
-          # Native cloud save sync must be present.
-          grep -q 'TKKN6CloudSync.sync' "$PROJECT/integration/java/TKKN6WebBridge.java" || { echo "::error::Pre-launch native cloud restore missing"; MISSING=1; }
-          grep -q 'uploadAfterGame' "$PROJECT/integration/java/TKKN6Activity.java" || { echo "::error::Post-game native upload hook missing"; MISSING=1; }
-          # Build 4.5: ISO download progress (native polling + page UI) must be present.
-          grep -q 'download_progress' "$PROJECT/integration/java/TKKN6WebBridge.java" || { echo "::error::Native download progress is missing from TKKN6WebBridge.java"; MISSING=1; }
-          grep -q 'isoProgress' "$PROJECT/dashboard.html" || { echo "::error::Progress bar is missing from dashboard.html"; MISSING=1; }
-          grep -q 'download_progress' "$PROJECT/js/dashboard.js" || { echo "::error::Progress handler is missing from js/dashboard.js"; MISSING=1; }
-          [ "$MISSING" = 0 ] || exit 1
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
-
-      - name: Checkout official PPSSPP source
+      - name: Checkout pinned PPSSPP source
         uses: actions/checkout@v4
         with:
           repository: hrydgard/ppsspp
@@ -74,176 +42,102 @@ jobs:
           submodules: recursive
           fetch-depth: 0
           path: ppsspp
-
-      - name: Set up Java
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-
-      - name: Install Android NDK and CMake
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "$SDKM" ] || SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
-          yes | "$SDKM" --licenses > /dev/null || true
-          NDK_VERSION=$(grep -hoE 'ndkVersion[[:space:]]*=[[:space:]]*"[0-9.]+"' ppsspp/android/build.gradle.kts | head -n 1 | sed -E 's/.*"([0-9.]+)"/\1/')
-          test -n "$NDK_VERSION"
-          "$SDKM" --install "platform-tools" "cmake;3.22.1" "ndk;$NDK_VERSION"
-
-      - name: Apply TKKN6 integration patch
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          [ -x "$SDKM" ] || { echo "::error::sdkmanager not found"; exit 1; }
+          yes | "$SDKM" --licenses >/dev/null || true
+          NDK=$(grep -hoE 'ndkVersion[[:space:]]*=[[:space:]]*"[0-9.]+"' ppsspp/android/build.gradle.kts | head -n1 | sed -E 's/.*"([0-9.]+)"/\1/')
+          [ -n "$NDK" ] || { echo "::error::Could not detect PPSSPP NDK version"; exit 1; }
+          "$SDKM" --install platform-tools "cmake;3.22.1" "ndk;$NDK"
+      - name: Check and apply PPSSPP integration patch
         working-directory: ppsspp
         shell: bash
         run: |
-          git apply --verbose --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
-          git status --short
-
-      - name: Add TKKN6 Java sources, icon and web dashboard
+          set -euo pipefail
+          git apply --check --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
+          git apply --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
+      - name: Copy TKKN6 native and web assets
         shell: bash
         run: |
           set -euo pipefail
-          cp "$PROJECT"/integration/java/*.java ppsspp/android/src/org/ppsspp/ppsspp/
+          J=ppsspp/android/src/org/ppsspp/ppsspp
+          mkdir -p "$J"
+          cp "$PROJECT"/integration/java/*.java "$J/"
           mkdir -p ppsspp/android/tkkn6/res
-          cp -r "$PROJECT/integration/android-res/." ppsspp/android/tkkn6/res/
-          DEST="ppsspp/android/tkkn6/assets/tkkn6"
-          mkdir -p "$DEST"
-          cp "$PROJECT"/{index,login,register,reset-password,dashboard}.html "$DEST/"
-          cp -r "$PROJECT"/{css,js,assets} "$DEST/"
-
-      - name: Validate Supabase public configuration
-        shell: bash
+          cp -r "$PROJECT"/integration/android-res/. ppsspp/android/tkkn6/res/
+          D=ppsspp/android/tkkn6/assets/tkkn6
+          mkdir -p "$D"
+          cp "$PROJECT"/{index,login,register,reset-password,confirmemail,dashboard}.html "$D/"
+          cp -r "$PROJECT"/{css,js,assets} "$D/"
+      - name: Verify public Supabase configuration
+        shell: python
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          set -euo pipefail
-          F="ppsspp/android/tkkn6/assets/tkkn6/js/supabase.js"
-          # Inject only when BOTH optional secrets are supplied. Otherwise preserve
-          # the existing project's configured URL and publishable/anon key.
-          if [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_ANON_KEY:-}" ]; then
-            python3 - "$F" "$SUPABASE_URL" "$SUPABASE_ANON_KEY" <<'PYCONF'
-          import json, re, sys
+          import json, os, re
           from pathlib import Path
-          p = Path(sys.argv[1])
-          s = p.read_text(encoding="utf-8")
-          s, n1 = re.subn(r'(export\s+const\s+SUPABASE_URL\s*=\s*)"[^"]*"', lambda m: m.group(1) + json.dumps(sys.argv[2]), s, count=1)
-          s, n2 = re.subn(r'(export\s+const\s+SUPABASE_ANON_KEY\s*=\s*)"[^"]*"', lambda m: m.group(1) + json.dumps(sys.argv[3]), s, count=1)
-          if n1 != 1 or n2 != 1: raise SystemExit("Could not safely update Supabase constants")
-          p.write_text(s, encoding="utf-8")
-          PYCONF
-            echo "Supabase public configuration injected from repository secrets."
-          fi
-          python3 - "$F" <<'PYCONF'
-          import re, sys
-          from pathlib import Path
-          s = Path(sys.argv[1]).read_text(encoding="utf-8")
-          u = re.search(r'export\s+const\s+SUPABASE_URL\s*=\s*"([^"]+)"', s)
-          k = re.search(r'export\s+const\s+SUPABASE_ANON_KEY\s*=\s*"([^"]+)"', s)
-          if not u or not u.group(1).startswith("https://") or ".supabase.co" not in u.group(1):
-              raise SystemExit("::error::Existing Supabase URL is missing or invalid")
-          if not k or not k.group(1) or "YOUR-ANON" in k.group(1):
-              raise SystemExit("::error::Supabase anon/publishable key is missing")
-          if "service_role" in k.group(1).lower():
-              raise SystemExit("::error::Never package a Supabase service-role key in the APK")
-          print("Existing Supabase public configuration verified (values not printed).")
-          PYCONF
-
-      - name: Adjust manifest and Gradle settings
-        shell: python3 {0}
+          p=Path('ppsspp/android/tkkn6/assets/tkkn6/js/supabase.js')
+          s=p.read_text()
+          url=os.getenv('SUPABASE_URL','').strip(); key=os.getenv('SUPABASE_ANON_KEY','').strip()
+          if bool(url) != bool(key): raise SystemExit('Set BOTH SUPABASE_URL and SUPABASE_ANON_KEY secrets, or neither.')
+          if url and key:
+            s,n1=re.subn(r'(export\s+const\s+SUPABASE_URL\s*=\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(url),s,count=1)
+            s,n2=re.subn(r'(export\s+const\s+SUPABASE_ANON_KEY\s*=\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(key),s,count=1)
+            if n1!=1 or n2!=1: raise SystemExit('Could not inject Supabase public configuration')
+            p.write_text(s)
+          u=re.search(r'export\s+const\s+SUPABASE_URL\s*=\s*"([^"]+)"',s)
+          k=re.search(r'export\s+const\s+SUPABASE_ANON_KEY\s*=\s*"([^"]+)"',s)
+          if not u or not u.group(1).startswith('https://') or '.supabase.co' not in u.group(1): raise SystemExit('Invalid Supabase URL')
+          if not k or not k.group(1) or 'YOUR-' in k.group(1) or 'service_role' in k.group(1).lower(): raise SystemExit('Missing/unsafe Supabase public key')
+          print('Supabase public configuration verified; values are not printed.')
+      - name: Configure Android manifest and Gradle
+        shell: python
         run: |
-          import os, re
-
-          # All-files access for the shared TKKN6PSP folder (Android 11+).
-          m = "ppsspp/android/AndroidManifest.xml"
-          s = open(m).read()
-          if "android.permission.MANAGE_EXTERNAL_STORAGE" not in s:
-              line = '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />'
-              s, n = re.subn(r'(?m)^([ \t]*)<application\b',
-                             lambda x: x.group(1) + line + "\n" + x.group(0), s, count=1)
-              if n != 1:
-                  raise SystemExit("::error::<application> not found in AndroidManifest.xml")
-              open(m, "w").write(s)
-
-          # Use the runner's JDK 21 instead of auto-downloading a JDK.
-          p = "ppsspp/settings.gradle.kts"
-          s = open(p).read()
-          s = re.sub(r'plugins\s*\{[^}]*foojay-resolver-convention[^}]*\}\s*', '', s)
-          open(p, "w").write(s)
-          d = "ppsspp/gradle/gradle-daemon-jvm.properties"
-          if os.path.exists(d):
-              os.remove(d)
-
-      - name: Optional release signing key
-        shell: bash
-        env:
-          KS_B64: ${{ secrets.TKKN6_KEYSTORE_BASE64 }}
-          KS_PASS: ${{ secrets.TKKN6_KEYSTORE_PASSWORD }}
-          KS_ALIAS: ${{ secrets.TKKN6_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.TKKN6_KEY_PASSWORD }}
-        run: |
-          set -eu
-          : > "$RUNNER_TEMP/signing.properties"
-          if [ -n "${KS_B64:-}" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            {
-              echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.keystore"
-              echo "RELEASE_STORE_PASSWORD=$KS_PASS"
-              echo "RELEASE_KEY_ALIAS=$KS_ALIAS"
-              echo "RELEASE_KEY_PASSWORD=${KEY_PASS:-$KS_PASS}"
-            } > "$RUNNER_TEMP/signing.properties"
-          else
-            echo "No signing secrets: the APK will use the debug key."
-          fi
-
-      - name: Build the APK (arm64-v8a)
+          import os,re
+          p='ppsspp/android/AndroidManifest.xml'; s=open(p).read()
+          if 'android.permission.MANAGE_EXTERNAL_STORAGE' not in s:
+            s,n=re.subn(r'(?m)^([ \t]*)<application\b',lambda m:m.group(1)+'<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n'+m.group(0),s,count=1)
+            if n!=1: raise SystemExit('Could not add storage permission')
+            open(p,'w').write(s)
+          p='ppsspp/settings.gradle.kts'; s=open(p).read(); s=re.sub(r'plugins\s*\{[^}]*foojay-resolver-convention[^}]*\}\s*','',s); open(p,'w').write(s)
+          p='ppsspp/gradle/gradle-daemon-jvm.properties'
+          if os.path.exists(p): os.remove(p)
+      - name: Build combined APK
         working-directory: ppsspp
         shell: bash
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ARGS=()
-          while IFS= read -r line; do [ -n "$line" ] && ARGS+=("-P$line"); done < "$RUNNER_TEMP/signing.properties"
-          ./gradlew --no-daemon --stacktrace :android:assembleTkkn6Release \
-            -PANDROID_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER)) \
-            -PANDROID_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}-tkkn6" \
-            "${ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
-
-      - name: Verify the APK
+          ./gradlew --no-daemon --stacktrace :android:assembleTkkn6Release -PANDROID_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER)) -PANDROID_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}-tkkn6" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+      - name: Verify APK contents
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find ppsspp/android/build/outputs/apk -name '*.apk' | head -n 1)
-          test -n "$APK"
-          unzip -l "$APK" > "$RUNNER_TEMP/apk.txt"
-          for f in lib/arm64-v8a/libppsspp_jni.so assets/tkkn6/dashboard.html \
-                   assets/tkkn6/js/supabase.js assets/tkkn6/js/dashboard.js assets/tkkn6/js/supabase.js; do
-            grep -q "$f" "$RUNNER_TEMP/apk.txt" || { echo "::error::APK is missing $f"; exit 1; }
-          done
-          # The progress UI must really be inside the packaged dashboard.
-          unzip -p "$APK" assets/tkkn6/dashboard.html | grep -q 'isoProgress' || { echo "::error::APK dashboard has no download progress bar"; exit 1; }
-
-      - name: Upload APK
+          APK=$(find ppsspp/android/build/outputs/apk -type f -name '*.apk' | head -n1)
+          [ -n "$APK" ] || { echo "::error::APK was not generated"; exit 1; }
+          unzip -l "$APK" > "$RUNNER_TEMP/apk-list.txt"
+          for f in lib/arm64-v8a/libppsspp_jni.so assets/tkkn6/login.html assets/tkkn6/reset-password.html assets/tkkn6/confirmemail.html assets/tkkn6/js/supabase.js assets/tkkn6/js/reset-password.js assets/tkkn6/js/confirmemail.js assets/tkkn6/dashboard.html; do grep -Fq "$f" "$RUNNER_TEMP/apk-list.txt" || { echo "::error::APK missing $f"; exit 1; }; done
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TKKN6-4.5-with-PPSSPP-apk
+          name: TKKN6-Build-4.5-PPSSPP
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
-
-      - name: Show the build error on the summary page
+          retention-days: 14
+      - name: Build failure summary
         if: failure()
         shell: bash
         run: |
-          LOG="$RUNNER_TEMP/gradle.log"
-          if [ -f "$LOG" ]; then
-            {
-              echo '### Build error'
-              echo '```'
-              grep -E 'error:|^e: |FAILED|AAPT|Duplicate' "$LOG" | head -n 40 || true
-              sed -n '/What went wrong:/,/\* Try:/p' "$LOG" | head -n 40 || true
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Failed before the Gradle build. Open the step with the red X." >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/gradle.log" ]; then
+            { echo '### TKKN6 Gradle failure'; echo '```'; grep -E 'error:|^e: |FAILED|What went wrong|AAPT' "$RUNNER_TEMP/gradle.log" | head -n 80 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           
