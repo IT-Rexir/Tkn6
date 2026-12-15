@@ -30,7 +30,7 @@ jobs:
             [ -n "$PATCH" ] || { echo "::error::Integration patch missing from source archive"; exit 1; }
             PROJECT="$(dirname "$(dirname "$PATCH")")"
           fi
-          for f in integration/tkkn6-ppsspp.patch integration/java/TKKN6Activity.java integration/java/TKKN6WebBridge.java integration/java/TKKN6CloudSync.java integration/java/TKKN6Storage.java integration/java/TKKN6GameData.java index.html login.html register.html reset-password.html confirmemail.html dashboard.html js/supabase.js js/login.js js/register.js js/reset-password.js js/confirmemail.js js/dashboard.js supabase/schema.sql; do
+          for f in integration/tkkn6-ppsspp.patch integration/java/TKKN6Activity.java integration/java/TKKN6WebBridge.java integration/java/TKKN6CloudSync.java integration/java/TKKN6Storage.java integration/java/TKKN6GameData.java index.html login.html register.html reset-password.html confirmemail.html dashboard.html admin.html js/admin.js js/supabase.js js/login.js js/register.js js/reset-password.js js/confirmemail.js js/dashboard.js supabase/schema.sql; do
             [ -f "$PROJECT/$f" ] || { echo "::error::Missing $f"; exit 1; }
           done
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
@@ -62,36 +62,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PATCH_FIXED="$RUNNER_TEMP/tkkn6-ppsspp.fixed.patch"
-          python3 - "$PROJECT/integration/tkkn6-ppsspp.patch" "$PATCH_FIXED" <<'PY'
-          import re, sys
-          src, dst = sys.argv[1], sys.argv[2]
-          t = open(src, encoding='utf-8').read()
-          # Drop the broken 3rd manifest hunk (deep-link filter placed with bad context after ShortcutActivity).
-          t, n = re.subn(r'@@ -112,3 \+112,9 @@\n(?:(?!@@ |diff --git ).*\n)*', '', t, count=1)
-          print('Removed broken manifest hunk:', n)
-          open(dst, 'w', encoding='utf-8', newline='').write(t)
-          PY
-          git apply --check --ignore-whitespace "$PATCH_FIXED"
-          git apply --ignore-whitespace "$PATCH_FIXED"
-          # Add tkkn6://auth deep link inside TKKN6Activity instead.
-          python3 - <<'PY'
+          git apply --check --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
+          git apply --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
+          # Force the installed Android application itself (not only its launcher activity) to use TKKN6 branding.
+          python3 - <<'PYICON'
           import re
-          p = 'android/AndroidManifest.xml'
-          s = open(p, encoding='utf-8').read()
-          if 'android:scheme="tkkn6"' not in s:
-              flt = ('            <intent-filter>\n'
-                     '                <action android:name="android.intent.action.VIEW" />\n'
-                     '                <category android:name="android.intent.category.DEFAULT" />\n'
-                     '                <category android:name="android.intent.category.BROWSABLE" />\n'
-                     '                <data android:scheme="tkkn6" android:host="auth" />\n'
-                     '            </intent-filter>\n')
-              m = re.search(r'android:name="\.TKKN6Activity".*?(?=[ \t]*</activity>)', s, re.S)
-              if not m: raise SystemExit('TKKN6Activity not found in manifest')
-              s = s[:m.end()] + flt + s[m.end():]
-              open(p, 'w', encoding='utf-8').write(s)
-          print('Deep link configured')
-          PY
+          p = "ppsspp/android/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          m = re.search(r"<application\b[^>]*>", s, re.S)
+          if not m: raise SystemExit("Android application tag not found")
+          tag = m.group(0)
+          for attr, value in (("android:icon", "@mipmap/tkkn6_icon"), ("android:roundIcon", "@mipmap/tkkn6_icon"), ("android:label", "@string/app_name")):
+              if re.search(r"\b" + re.escape(attr) + r"=", tag):
+                  tag = re.sub(r"\b" + re.escape(attr) + r"=\"[^\"]*\"", attr + "=\"" + value + "\"", tag, count=1)
+              else:
+                  tag = tag[:-1] + " " + attr + "=\"" + value + "\">"
+          s = s[:m.start()] + tag + s[m.end():]
+          open(p, "w", encoding="utf-8").write(s)
+          print("Application icon and label set to TKKN6")
+          PYICON
       - name: Copy TKKN6 native and web assets
         shell: bash
         run: |
@@ -103,63 +92,8 @@ jobs:
           cp -r "$PROJECT"/integration/android-res/. ppsspp/android/tkkn6/res/
           D=ppsspp/android/tkkn6/assets/tkkn6
           mkdir -p "$D"
-          cp "$PROJECT"/{index,login,register,reset-password,confirmemail,dashboard}.html "$D/"
+          cp "$PROJECT"/{index,login,register,reset-password,confirmemail,dashboard,admin}.html "$D/"
           cp -r "$PROJECT"/{css,js,assets} "$D/"
-      - name: Fix TKKN6 Java compile errors
-        shell: python
-        run: |
-          import re
-          J='ppsspp/android/src/org/ppsspp/ppsspp/'
-          # 1) TKKN6WebBridge: sendData() in the catch block throws JSONException (checked) -> wrap it.
-          p=J+'TKKN6WebBridge.java'; s=open(p,encoding='utf-8').read()
-          pat=re.compile(r'(\} catch \(Exception e\) \{\s*Log\.w\(TAG, "login cloud restore failed[^\n]*\n\s*)(sendData\(new JSONObject\(\)\.put\("event", "cloud_warning"\).*?e\.getMessage\(\)\)\)\);)', re.S)
-          m=pat.search(s)
-          if m:
-            s=s[:m.start(2)]+'try { '+m.group(2)+' } catch (org.json.JSONException ignored) { }'+s[m.end(2):]
-            open(p,'w',encoding='utf-8').write(s); print('WebBridge fixed')
-          elif 'catch (org.json.JSONException ignored)' in s: print('WebBridge already fixed')
-          else: raise SystemExit('WebBridge catch block not found')
-          # 3) TKKN6CloudSync: Supabase answers a missing object with HTTP 400 {"statusCode":"404"}, not 404.
-          p=J+'TKKN6CloudSync.java'; s=open(p,encoding='utf-8').read()
-          old='int code=get.getResponseCode();'
-          if 'TKKN6_NOT_FOUND_FIX' not in s:
-            if s.count(old)!=1: raise SystemExit('CloudSync download code line not found')
-            new=old+' /* TKKN6_NOT_FOUND_FIX */ if(code==400){ String b400=responseText(get); if(b400.contains("not_found")||b400.contains("Object not found")||b400.contains("\\"404\\"")) code=404; else throw new IOException("Cloud download failed (HTTP 400): "+b400); }'
-            s=s.replace(old,new); open(p,'w',encoding='utf-8').write(s); print('CloudSync fixed')
-          else: print('CloudSync already fixed')
-          # 2) TKKN6Activity: handleAuthIntent() is called but never defined -> add it (+ onNewIntent).
-          p=J+'TKKN6Activity.java'; s=open(p,encoding='utf-8').read()
-          if 'boolean handleAuthIntent' not in s:
-            L=[
-            '	// tkkn6://auth/{login|confirm|reset}?... -> packaged login / confirmemail / reset-password page.',
-            '	private boolean handleAuthIntent(Intent intent) {',
-            '		if (intent == null) return false;',
-            '		Uri data = intent.getData();',
-            '		if (data == null || !"tkkn6".equals(data.getScheme()) || !"auth".equals(data.getHost())) return false;',
-            '		String path = data.getPath() == null ? "" : data.getPath();',
-            '		String page;',
-            '		if (path.startsWith("/confirm")) page = "confirmemail.html";',
-            '		else if (path.startsWith("/reset")) page = "reset-password.html";',
-            '		else page = "login.html";',
-            '		String q = data.getEncodedQuery();',
-            '		String f = data.getEncodedFragment();',
-            '		String url = "https://" + HOST + "/" + page + (q != null ? "?" + q : "") + (f != null ? "#" + f : "");',
-            '		webView.loadUrl(url);',
-            '		return true;',
-            '	}',
-            '',
-            '	@Override',
-            '	protected void onNewIntent(Intent intent) {',
-            '		super.onNewIntent(intent);',
-            '		setIntent(intent);',
-            '		handleAuthIntent(intent);',
-            '	}',
-            '']
-            code='\n'.join(L)+'\n'
-            anchor='	@Override\n	protected void onResume()'
-            if s.count(anchor)!=1: raise SystemExit('onResume anchor not found')
-            s=s.replace(anchor,code+anchor); open(p,'w',encoding='utf-8').write(s); print('Activity fixed')
-          else: print('Activity already fixed')
       - name: Verify public Supabase configuration
         shell: python
         env:
@@ -194,12 +128,6 @@ jobs:
           p='ppsspp/settings.gradle.kts'; s=open(p).read(); s=re.sub(r'plugins\s*\{[^}]*foojay-resolver-convention[^}]*\}\s*','',s); open(p,'w').write(s)
           p='ppsspp/gradle/gradle-daemon-jvm.properties'
           if os.path.exists(p): os.remove(p)
-          # Release lint (lintVital) can fail the build on the extra permission/targetSdk; this APK doesn't need it.
-          p='ppsspp/android/build.gradle.kts'; s=open(p).read()
-          if 'checkReleaseBuilds' not in s:
-            s,n=re.subn(r'(lint\s*\{\s*\n)',lambda m:m.group(1)+'\t\tabortOnError = false\n\t\tcheckReleaseBuilds = false\n',s,count=1)
-            if n!=1: raise SystemExit('Could not relax lint settings')
-            open(p,'w').write(s)
       - name: Build combined APK
         working-directory: ppsspp
         shell: bash
@@ -214,7 +142,7 @@ jobs:
           APK=$(find ppsspp/android/build/outputs/apk -type f -name '*.apk' | head -n1)
           [ -n "$APK" ] || { echo "::error::APK was not generated"; exit 1; }
           unzip -l "$APK" > "$RUNNER_TEMP/apk-list.txt"
-          for f in lib/arm64-v8a/libppsspp_jni.so assets/tkkn6/login.html assets/tkkn6/reset-password.html assets/tkkn6/confirmemail.html assets/tkkn6/js/supabase.js assets/tkkn6/js/reset-password.js assets/tkkn6/js/confirmemail.js assets/tkkn6/dashboard.html; do grep -Fq "$f" "$RUNNER_TEMP/apk-list.txt" || { echo "::error::APK missing $f"; exit 1; }; done
+          for f in lib/arm64-v8a/libppsspp_jni.so assets/tkkn6/login.html assets/tkkn6/reset-password.html assets/tkkn6/confirmemail.html assets/tkkn6/js/supabase.js assets/tkkn6/js/reset-password.js assets/tkkn6/js/confirmemail.js assets/tkkn6/dashboard.html assets/tkkn6/admin.html assets/tkkn6/js/admin.js; do grep -Fq "$f" "$RUNNER_TEMP/apk-list.txt" || { echo "::error::APK missing $f"; exit 1; }; done
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -222,19 +150,10 @@ jobs:
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Upload Gradle log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-log
-          path: ${{ runner.temp }}/gradle.log
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Build failure summary
         if: failure()
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/gradle.log" ]; then
-            { echo '### TKKN6 Gradle failure'; echo '```'; grep -E -A12 'What went wrong' "$RUNNER_TEMP/gradle.log" | head -n 40 || true; grep -E 'error:|^e: |FAILED|AAPT|Execution failed' "$RUNNER_TEMP/gradle.log" | head -n 60 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo '### TKKN6 Gradle failure'; echo '```'; grep -E 'error:|^e: |FAILED|What went wrong|AAPT' "$RUNNER_TEMP/gradle.log" | head -n 80 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          
