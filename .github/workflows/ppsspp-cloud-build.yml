@@ -105,6 +105,53 @@ jobs:
           mkdir -p "$D"
           cp "$PROJECT"/{index,login,register,reset-password,confirmemail,dashboard}.html "$D/"
           cp -r "$PROJECT"/{css,js,assets} "$D/"
+      - name: Fix TKKN6 Java compile errors
+        shell: python
+        run: |
+          import re
+          J='ppsspp/android/src/org/ppsspp/ppsspp/'
+          # 1) TKKN6WebBridge: sendData() in the catch block throws JSONException (checked) -> wrap it.
+          p=J+'TKKN6WebBridge.java'; s=open(p,encoding='utf-8').read()
+          pat=re.compile(r'(\} catch \(Exception e\) \{\s*Log\.w\(TAG, "login cloud restore failed[^\n]*\n\s*)(sendData\(new JSONObject\(\)\.put\("event", "cloud_warning"\).*?e\.getMessage\(\)\)\)\);)', re.S)
+          m=pat.search(s)
+          if m:
+            s=s[:m.start(2)]+'try { '+m.group(2)+' } catch (org.json.JSONException ignored) { }'+s[m.end(2):]
+            open(p,'w',encoding='utf-8').write(s); print('WebBridge fixed')
+          elif 'catch (org.json.JSONException ignored)' in s: print('WebBridge already fixed')
+          else: raise SystemExit('WebBridge catch block not found')
+          # 2) TKKN6Activity: handleAuthIntent() is called but never defined -> add it (+ onNewIntent).
+          p=J+'TKKN6Activity.java'; s=open(p,encoding='utf-8').read()
+          if 'boolean handleAuthIntent' not in s:
+            L=[
+            '	// tkkn6://auth/{login|confirm|reset}?... -> packaged login / confirmemail / reset-password page.',
+            '	private boolean handleAuthIntent(Intent intent) {',
+            '		if (intent == null) return false;',
+            '		Uri data = intent.getData();',
+            '		if (data == null || !"tkkn6".equals(data.getScheme()) || !"auth".equals(data.getHost())) return false;',
+            '		String path = data.getPath() == null ? "" : data.getPath();',
+            '		String page;',
+            '		if (path.startsWith("/confirm")) page = "confirmemail.html";',
+            '		else if (path.startsWith("/reset")) page = "reset-password.html";',
+            '		else page = "login.html";',
+            '		String q = data.getEncodedQuery();',
+            '		String f = data.getEncodedFragment();',
+            '		String url = "https://" + HOST + "/" + page + (q != null ? "?" + q : "") + (f != null ? "#" + f : "");',
+            '		webView.loadUrl(url);',
+            '		return true;',
+            '	}',
+            '',
+            '	@Override',
+            '	protected void onNewIntent(Intent intent) {',
+            '		super.onNewIntent(intent);',
+            '		setIntent(intent);',
+            '		handleAuthIntent(intent);',
+            '	}',
+            '']
+            code='\n'.join(L)+'\n'
+            anchor='	@Override\n	protected void onResume()'
+            if s.count(anchor)!=1: raise SystemExit('onResume anchor not found')
+            s=s.replace(anchor,code+anchor); open(p,'w',encoding='utf-8').write(s); print('Activity fixed')
+          else: print('Activity already fixed')
       - name: Verify public Supabase configuration
         shell: python
         env:
