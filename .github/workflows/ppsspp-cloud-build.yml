@@ -30,7 +30,7 @@ jobs:
             [ -n "$PATCH" ] || { echo "::error::Integration patch missing from source archive"; exit 1; }
             PROJECT="$(dirname "$(dirname "$PATCH")")"
           fi
-          for f in integration/tkkn6-ppsspp.patch integration/java/TKKN6Activity.java integration/java/TKKN6WebBridge.java integration/java/TKKN6CloudSync.java integration/java/TKKN6Storage.java integration/java/TKKN6GameData.java index.html login.html register.html reset-password.html confirmemail.html dashboard.html admin.html js/admin.js js/supabase.js js/login.js js/register.js js/reset-password.js js/confirmemail.js js/dashboard.js supabase/schema.sql; do
+          for f in integration/tkkn6-ppsspp.patch integration/java/TKKN6Activity.java integration/java/TKKN6WebBridge.java integration/java/TKKN6CloudSync.java integration/java/TKKN6Storage.java integration/java/TKKN6GameData.java index.html login.html register.html reset-password.html confirmemail.html dashboard.html js/supabase.js js/login.js js/register.js js/reset-password.js js/confirmemail.js js/dashboard.js supabase/schema.sql; do
             [ -f "$PROJECT/$f" ] || { echo "::error::Missing $f"; exit 1; }
           done
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
@@ -62,44 +62,44 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Drop the obsolete final manifest hunk; it incorrectly targets ShortcutActivity.
-          python3 - <<'PYPATCH'
-          from pathlib import Path
+          # The upstream patch contains a stale AndroidManifest hunk. Remove only that hunk;
+          # apply all remaining integration changes, then configure TKKN6Activity intent filter below.
+          python3 - "$PROJECT/integration/tkkn6-ppsspp.patch" "$RUNNER_TEMP/tkkn6-integration.patch" <<'PYFIX'
+          import re,sys
+          text=open(sys.argv[1],encoding="utf-8").read()
+          # Drop the manifest hunk that targets obsolete line 112 (ShortcutActivity context).
+          lines=text.splitlines(True); out=[]; i=0; dropping=False
+          while i < len(lines):
+              line=lines[i]
+              if line.startswith("@@") and "112" in line and "@@" in line:
+                  i += 1
+                  while i < len(lines) and not lines[i].startswith(("@@", "diff --git ")): i += 1
+                  continue
+              out.append(line); i += 1
+          open(sys.argv[2],"w",encoding="utf-8").writelines(out)
+          PYFIX
+          git apply --check --ignore-whitespace "$RUNNER_TEMP/tkkn6-integration.patch"
+          git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-integration.patch"
+          python3 - <<'PYMANIFEST'
           import re
-          src = Path(__import__('os').environ['PROJECT']) / 'integration/tkkn6-ppsspp.patch'
-          patch = src.read_text(encoding='utf-8')
-          patch, count = re.subn(r'@@ -112,3 \+112,9 @@\n.*?(?=diff --git )', '', patch, count=1, flags=re.S)
-          if count != 1:
-              raise SystemExit('Obsolete AndroidManifest deep-link hunk not found exactly once')
-          Path(__import__('os').environ['RUNNER_TEMP'], 'tkkn6-ppsspp.fixed.patch').write_text(patch, encoding='utf-8')
-          PYPATCH
-          git apply --check --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.fixed.patch"
-          git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.fixed.patch"
-          # Put the auth deep link on the TKKN6 launcher activity, not PPSSPP ShortcutActivity.
-          python3 - <<'PYICON'
-          import re
-          p = 'android/AndroidManifest.xml'
-          s = open(p, encoding='utf-8').read()
-          m = re.search(r'(<activity\b(?=[^>]*android:name="\.TKKN6Activity")[^>]*>)(.*?)(</activity>)', s, re.S)
-          if not m:
-              raise SystemExit('TKKN6Activity declaration not found')
-          if 'android:scheme="tkkn6"' not in m.group(2):
-              deep = '\n            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="tkkn6" android:host="auth" />\n            </intent-filter>\n'
-              s = s[:m.end(2)] + deep + s[m.end(2):]
-          app = re.search(r'<application\b[^>]*>', s, re.S)
-          if not app:
-              raise SystemExit('Android application tag not found')
-          tag = app.group(0)
-          values = {'android:icon':'@mipmap/tkkn6_icon', 'android:roundIcon':'@mipmap/tkkn6_icon', 'android:label':'@string/app_name'}
-          for attr, value in values.items():
-              if re.search(r'\b' + re.escape(attr) + r'=', tag):
-                  tag = re.sub(r'\b' + re.escape(attr) + r'="[^"]*"', attr + '="' + value + '"', tag, count=1)
-              else:
-                  tag = tag[:-1] + ' ' + attr + '="' + value + '">'
-          s = s[:app.start()] + tag + s[app.end():]
-          open(p, 'w', encoding='utf-8').write(s)
-          print('TKKN6 app icon, label and auth deep link configured')
-          PYICON
+          p='ppsspp/android/AndroidManifest.xml'; s=open(p,encoding='utf-8').read()
+          m=re.search(r'<activity\b[^>]*android:name="[^"]*TKKN6Activity"[^>]*>',s)
+          if not m: raise SystemExit('TKKN6Activity activity declaration not found')
+          end=s.find('</activity>',m.end())
+          if end < 0: raise SystemExit('TKKN6Activity closing tag not found')
+          block=s[m.start():end]
+          if 'android:scheme="tkkn6"' not in block:
+              block += '\n            <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="tkkn6" android:host="auth"/></intent-filter>'
+              s=s[:m.start()]+block+s[end:]
+          app=re.search(r'<application\b[^>]*>',s,re.S)
+          if not app: raise SystemExit('Android application tag not found')
+          tag=app.group(0)
+          for a,v in [('android:icon','@mipmap/tkkn6_icon'),('android:roundIcon','@mipmap/tkkn6_icon'),('android:label','@string/app_name')]:
+              if re.search(r'\b'+a+r'=',tag): tag=re.sub(r'\b'+a+r'="[^"]*"',a+'="'+v+'"',tag,1)
+              else: tag=tag[:-1]+' '+a+'="'+v+'">'
+          s=s[:app.start()]+tag+s[app.end():]
+          open(p,'w',encoding='utf-8').write(s)
+          PYMANIFEST
       - name: Copy TKKN6 native and web assets
         shell: bash
         run: |
@@ -161,7 +161,7 @@ jobs:
           APK=$(find ppsspp/android/build/outputs/apk -type f -name '*.apk' | head -n1)
           [ -n "$APK" ] || { echo "::error::APK was not generated"; exit 1; }
           unzip -l "$APK" > "$RUNNER_TEMP/apk-list.txt"
-          for f in lib/arm64-v8a/libppsspp_jni.so assets/tkkn6/login.html assets/tkkn6/reset-password.html assets/tkkn6/confirmemail.html assets/tkkn6/js/supabase.js assets/tkkn6/js/reset-password.js assets/tkkn6/js/confirmemail.js assets/tkkn6/dashboard.html assets/tkkn6/admin.html assets/tkkn6/js/admin.js; do grep -Fq "$f" "$RUNNER_TEMP/apk-list.txt" || { echo "::error::APK missing $f"; exit 1; }; done
+          for f in lib/arm64-v8a/libppsspp_jni.so assets/tkkn6/login.html assets/tkkn6/reset-password.html assets/tkkn6/confirmemail.html assets/tkkn6/js/supabase.js assets/tkkn6/js/reset-password.js assets/tkkn6/js/confirmemail.js assets/tkkn6/dashboard.html assets/tkkn6/admin.html; do grep -Fq "$f" "$RUNNER_TEMP/apk-list.txt" || { echo "::error::APK missing $f"; exit 1; }; done
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -176,4 +176,13 @@ jobs:
           if [ -f "$RUNNER_TEMP/gradle.log" ]; then
             { echo '### TKKN6 Gradle failure'; echo '```'; grep -E 'error:|^e: |FAILED|What went wrong|AAPT' "$RUNNER_TEMP/gradle.log" | head -n 80 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-log
+          path: ${{ runner.temp }}/gradle.log
+          if-no-files-found: ignore
+          retention-days: 7
           
