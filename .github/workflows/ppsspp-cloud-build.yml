@@ -1,4 +1,4 @@
-name: TKKN6 Build 4.5 — PPSSPP + Supabase Cloud Save
+name: TKKN6 Build 4.6 — PPSSPP + Supabase Cloud Save + Admin
 on:
   workflow_dispatch:
 permissions:
@@ -62,24 +62,43 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git apply --check --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
-          git apply --ignore-whitespace "$PROJECT/integration/tkkn6-ppsspp.patch"
-          # Force the installed Android application itself (not only its launcher activity) to use TKKN6 branding.
+          # Drop the obsolete final manifest hunk; it incorrectly targets ShortcutActivity.
+          python3 - <<'PYPATCH'
+          from pathlib import Path
+          import re
+          src = Path(__import__('os').environ['PROJECT']) / 'integration/tkkn6-ppsspp.patch'
+          patch = src.read_text(encoding='utf-8')
+          patch, count = re.subn(r'@@ -112,3 \+112,9 @@\n.*?(?=diff --git )', '', patch, count=1, flags=re.S)
+          if count != 1:
+              raise SystemExit('Obsolete AndroidManifest deep-link hunk not found exactly once')
+          Path(__import__('os').environ['RUNNER_TEMP'], 'tkkn6-ppsspp.fixed.patch').write_text(patch, encoding='utf-8')
+          PYPATCH
+          git apply --check --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.fixed.patch"
+          git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-ppsspp.fixed.patch"
+          # Put the auth deep link on the TKKN6 launcher activity, not PPSSPP ShortcutActivity.
           python3 - <<'PYICON'
           import re
-          p = "ppsspp/android/AndroidManifest.xml"
-          s = open(p, encoding="utf-8").read()
-          m = re.search(r"<application\b[^>]*>", s, re.S)
-          if not m: raise SystemExit("Android application tag not found")
-          tag = m.group(0)
-          for attr, value in (("android:icon", "@mipmap/tkkn6_icon"), ("android:roundIcon", "@mipmap/tkkn6_icon"), ("android:label", "@string/app_name")):
-              if re.search(r"\b" + re.escape(attr) + r"=", tag):
-                  tag = re.sub(r"\b" + re.escape(attr) + r"=\"[^\"]*\"", attr + "=\"" + value + "\"", tag, count=1)
+          p = 'android/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          m = re.search(r'(<activity\b(?=[^>]*android:name="\.TKKN6Activity")[^>]*>)(.*?)(</activity>)', s, re.S)
+          if not m:
+              raise SystemExit('TKKN6Activity declaration not found')
+          if 'android:scheme="tkkn6"' not in m.group(2):
+              deep = '\n            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="tkkn6" android:host="auth" />\n            </intent-filter>\n'
+              s = s[:m.end(2)] + deep + s[m.end(2):]
+          app = re.search(r'<application\b[^>]*>', s, re.S)
+          if not app:
+              raise SystemExit('Android application tag not found')
+          tag = app.group(0)
+          values = {'android:icon':'@mipmap/tkkn6_icon', 'android:roundIcon':'@mipmap/tkkn6_icon', 'android:label':'@string/app_name'}
+          for attr, value in values.items():
+              if re.search(r'\b' + re.escape(attr) + r'=', tag):
+                  tag = re.sub(r'\b' + re.escape(attr) + r'="[^"]*"', attr + '="' + value + '"', tag, count=1)
               else:
-                  tag = tag[:-1] + " " + attr + "=\"" + value + "\">"
-          s = s[:m.start()] + tag + s[m.end():]
-          open(p, "w", encoding="utf-8").write(s)
-          print("Application icon and label set to TKKN6")
+                  tag = tag[:-1] + ' ' + attr + '="' + value + '">'
+          s = s[:app.start()] + tag + s[app.end():]
+          open(p, 'w', encoding='utf-8').write(s)
+          print('TKKN6 app icon, label and auth deep link configured')
           PYICON
       - name: Copy TKKN6 native and web assets
         shell: bash
@@ -146,7 +165,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TKKN6-Build-4.5-PPSSPP
+          name: TKKN6-Build-4.6-PPSSPP
           path: ppsspp/android/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -157,3 +176,4 @@ jobs:
           if [ -f "$RUNNER_TEMP/gradle.log" ]; then
             { echo '### TKKN6 Gradle failure'; echo '```'; grep -E 'error:|^e: |FAILED|What went wrong|AAPT' "$RUNNER_TEMP/gradle.log" | head -n 80 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+          
