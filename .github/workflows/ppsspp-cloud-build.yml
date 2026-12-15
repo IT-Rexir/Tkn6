@@ -119,6 +119,14 @@ jobs:
             open(p,'w',encoding='utf-8').write(s); print('WebBridge fixed')
           elif 'catch (org.json.JSONException ignored)' in s: print('WebBridge already fixed')
           else: raise SystemExit('WebBridge catch block not found')
+          # 3) TKKN6CloudSync: Supabase answers a missing object with HTTP 400 {"statusCode":"404"}, not 404.
+          p=J+'TKKN6CloudSync.java'; s=open(p,encoding='utf-8').read()
+          old='int code=get.getResponseCode();'
+          if 'TKKN6_NOT_FOUND_FIX' not in s:
+            if s.count(old)!=1: raise SystemExit('CloudSync download code line not found')
+            new=old+' /* TKKN6_NOT_FOUND_FIX */ if(code==400){ String b400=responseText(get); if(b400.contains("not_found")||b400.contains("Object not found")||b400.contains("\\"404\\"")) code=404; else throw new IOException("Cloud download failed (HTTP 400): "+b400); }'
+            s=s.replace(old,new); open(p,'w',encoding='utf-8').write(s); print('CloudSync fixed')
+          else: print('CloudSync already fixed')
           # 2) TKKN6Activity: handleAuthIntent() is called but never defined -> add it (+ onNewIntent).
           p=J+'TKKN6Activity.java'; s=open(p,encoding='utf-8').read()
           if 'boolean handleAuthIntent' not in s:
