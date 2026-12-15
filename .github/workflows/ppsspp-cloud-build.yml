@@ -82,7 +82,7 @@ jobs:
           git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-integration.patch"
           python3 - <<'PYMANIFEST'
           import re
-          p='ppsspp/android/AndroidManifest.xml'; s=open(p,encoding='utf-8').read()
+          p='android/AndroidManifest.xml'; s=open(p,encoding='utf-8').read()
           m=re.search(r'<activity\b[^>]*android:name="[^"]*TKKN6Activity"[^>]*>',s)
           if not m: raise SystemExit('TKKN6Activity activity declaration not found')
           end=s.find('</activity>',m.end())
