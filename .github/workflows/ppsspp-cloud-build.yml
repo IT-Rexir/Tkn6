@@ -82,7 +82,12 @@ jobs:
           git apply --ignore-whitespace "$RUNNER_TEMP/tkkn6-integration.patch"
           python3 - <<'PYMANIFEST'
           import re
-          p='android/AndroidManifest.xml'; s=open(p,encoding='utf-8').read()
+          from pathlib import Path
+candidates = [Path('android/AndroidManifest.xml'), Path('ppsspp/android/AndroidManifest.xml')]
+manifest = next((candidate for candidate in candidates if candidate.is_file()), None)
+if manifest is None:
+    raise SystemExit('AndroidManifest.xml not found; checked: ' + ', '.join(map(str, candidates)))
+p=str(manifest); s=open(p,encoding='utf-8').read()
           m=re.search(r'<activity\b[^>]*android:name="[^"]*TKKN6Activity"[^>]*>',s)
           if not m: raise SystemExit('TKKN6Activity activity declaration not found')
           end=s.find('</activity>',m.end())
