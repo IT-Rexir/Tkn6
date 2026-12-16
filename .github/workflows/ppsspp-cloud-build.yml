@@ -1,4 +1,4 @@
-name: TKKN6 Build 4.6 — PPSSPP + Supabase Cloud Save + Admin
+name: TKKN6 Build 4.8 — PPSSPP + Supabase + Admin Broadcast
 on:
   workflow_dispatch:
 permissions:
