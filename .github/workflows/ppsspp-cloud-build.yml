@@ -83,27 +83,34 @@ jobs:
           python3 - <<'PYMANIFEST'
           import re
           from pathlib import Path
-candidates = [Path('android/AndroidManifest.xml'), Path('ppsspp/android/AndroidManifest.xml')]
-manifest = next((candidate for candidate in candidates if candidate.is_file()), None)
-if manifest is None:
-    raise SystemExit('AndroidManifest.xml not found; checked: ' + ', '.join(map(str, candidates)))
-p=str(manifest); s=open(p,encoding='utf-8').read()
-          m=re.search(r'<activity\b[^>]*android:name="[^"]*TKKN6Activity"[^>]*>',s)
-          if not m: raise SystemExit('TKKN6Activity activity declaration not found')
-          end=s.find('</activity>',m.end())
-          if end < 0: raise SystemExit('TKKN6Activity closing tag not found')
-          block=s[m.start():end]
-          if 'android:scheme="tkkn6"' not in block:
-              block += '\n            <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="tkkn6" android:host="auth"/></intent-filter>'
-              s=s[:m.start()]+block+s[end:]
-          app=re.search(r'<application\b[^>]*>',s,re.S)
-          if not app: raise SystemExit('Android application tag not found')
-          tag=app.group(0)
-          for a,v in [('android:icon','@mipmap/tkkn6_icon'),('android:roundIcon','@mipmap/tkkn6_icon'),('android:label','@string/app_name')]:
-              if re.search(r'\b'+a+r'=',tag): tag=re.sub(r'\b'+a+r'="[^"]*"',a+'="'+v+'"',tag,1)
-              else: tag=tag[:-1]+' '+a+'="'+v+'">'
-          s=s[:app.start()]+tag+s[app.end():]
-          open(p,'w',encoding='utf-8').write(s)
+          candidates = [Path('android/AndroidManifest.xml'), Path('ppsspp/android/AndroidManifest.xml')]
+          manifest = next((candidate for candidate in candidates if candidate.is_file()), None)
+          if manifest is None:
+              raise SystemExit('AndroidManifest.xml not found; checked: ' + ', '.join(map(str, candidates)))
+          p = str(manifest)
+          s = manifest.read_text(encoding='utf-8')
+          m = re.search(r'<activity\b[^>]*android:name="[^"]*TKKN6Activity"[^>]*>', s)
+          if not m:
+              raise SystemExit('TKKN6Activity activity declaration not found')
+          end = s.find('</activity>', m.end())
+          if end < 0:
+              raise SystemExit('TKKN6Activity closing tag not found')
+          activity = s[m.start():end]
+          if 'android:scheme="tkkn6"' not in activity:
+              activity += '\n            <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="tkkn6" android:host="auth"/></intent-filter>'
+              s = s[:m.start()] + activity + s[end:]
+          app = re.search(r'<application\b[^>]*>', s, re.S)
+          if not app:
+              raise SystemExit('Android application tag not found')
+          tag = app.group(0)
+          for attr, value in [('android:icon', '@mipmap/tkkn6_icon'), ('android:roundIcon', '@mipmap/tkkn6_icon'), ('android:label', '@string/app_name')]:
+              if re.search(r'\b' + attr + r'=', tag):
+                  tag = re.sub(r'\b' + attr + r'="[^"]*"', attr + '="' + value + '"', tag, count=1)
+              else:
+                  tag = tag[:-1] + ' ' + attr + '="' + value + '">'
+          s = s[:app.start()] + tag + s[app.end():]
+          manifest.write_text(s, encoding='utf-8')
+          print(f'Configured Android manifest: {manifest}')
           PYMANIFEST
       - name: Copy TKKN6 native and web assets
         shell: bash
